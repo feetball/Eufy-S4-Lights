@@ -1,0 +1,150 @@
+import asyncio
+import datetime as dt
+import struct
+
+from s4bridge import protocol as p
+from s4bridge import scheduler as sch
+from s4bridge.light import BleLight
+
+
+def test_known_frame_from_real_s4():
+    # First frame the probe sent to a real S4, with the timestamp pinned.
+    payload = b"\xa1\x04" + bytes.fromhex("d143176b") + b"\xa2\x28" + b"0" * 40
+    wire = p.frame(1, 1, 0x0001, payload).hex()
+    assert wire == ("ff093a000100010001a104d143176ba228" + "30" * 40 + "0c")
+
+
+def test_status_reply_from_real_s4():
+    # Plaintext of a status reply recorded from a real S4, re-encrypted here
+    # with a made-up serial number and key so no device identifiers are stored.
+    serial, key = b"T8L04TEST0000001", bytes(range(16))
+    recorded = bytes.fromhex(
+        "00a10101a2015ba30190a6041eb70800a712" + "00" * 18 + "a80103aa0101ab0101ac0100ae0103"
+    )
+    raw = p.frame(6, 2, 0x4A00, p.encrypt(key, serial, recorded))
+    assert p.checksum(raw[:-1]) == raw[-1:]
+    plain = p.decrypt(key, serial, raw[9:-1])
+    assert plain == recorded and plain[0] == 0
+    assert p.parse_state(plain[1:]) == {
+        "power": True, "brightness": 91, "segments": 144, "cloud_id": 571166}
+
+
+def test_two_colour_layout_matches_probe():
+    lights = [(255, 0, 0, 0, 0)] * 72 + [(0, 0, 255, 0, 0)] * 72
+    f = p.tlvs(p.color_tail(lights))
+    assert f[0xA3] == struct.pack("<H", 20006)
+    assert f[0xA6] == bytes([2, 255, 0, 0, 0, 0, 0, 0, 255, 0, 0])
+    assert f[0xA7] == bytes([72]) + bytes(range(72)) + bytes([72]) + bytes(range(72, 144))
+    assert f[0xB0] == b"\x07"
+
+
+def test_every_light_listed_once_and_palette_capped():
+    lights = [(i, 255 - i, (i * 7) % 256, 0, 0) for i in range(144)]  # 144 distinct
+    f = p.tlvs(p.color_tail(lights))
+    assert f[0xA6][0] == 50 and len(f[0xA6]) == 1 + 50 * 5
+    seen, m, i = [], f[0xA7], 0
+    while i < len(m):
+        seen += list(m[i + 1 : i + 1 + m[i]]); i += 1 + m[i]
+    assert sorted(seen) == list(range(144))
+    assert p.tlvs(p.color_tail(lights, palette_limit=8))[0xA6][0] == 8
+
+
+def test_split_frames_reassemble():
+    payload = bytes(range(256)) * 2
+    parts = p.frames(7, 2, 0x4206, payload)
+    assert len(parts) == 4
+    joined = b""
+    for n, part in enumerate(parts):
+        assert struct.unpack(">H", part[7:9])[0] == 0xC206
+        assert part[9] == (n + 1) << 4 | 4
+        joined += part[10:-1]
+    assert joined == payload
+
+
+def test_schedule_windows_and_overnight():
+    s = {"enabled": True, "scene_id": "x", "start": {"type": "clock", "time": "18:00"},
+         "end": {"type": "clock", "time": "06:00"}, "days": [], "from": "12-01", "to": "01-06"}
+    ev = sch.events(s, dt.date(2026, 12, 24), {})
+    assert ev == [(dt.datetime(2026, 12, 24, 18), "start"), (dt.datetime(2026, 12, 25, 6), "end")]
+    assert sch.events(s, dt.date(2026, 1, 6), {}) and not sch.events(s, dt.date(2026, 1, 7), {})
+    assert not sch.events(s, dt.date(2026, 11, 30), {})
+    hits = sch.due([s], {}, dt.datetime(2026, 12, 25, 5, 59, 50), dt.datetime(2026, 12, 25, 6, 0, 10))
+    assert [(h[0], h[2]) for h in hits] == [(dt.datetime(2026, 12, 25, 6), "end")]
+    s["days"] = [0]  # Mondays only; 2026-12-24 is a Thursday
+    assert not sch.events(s, dt.date(2026, 12, 24), {})
+
+
+def test_sunset_is_plausible():
+    t = sch.resolve({"type": "sunset", "offset": -15}, dt.date(2026, 6, 21),
+                    {"latitude": 51.5, "longitude": 0.0})
+    plain = sch.resolve({"type": "sunset", "offset": 0}, dt.date(2026, 6, 21),
+                        {"latitude": 51.5, "longitude": 0.0})
+    assert plain - t == dt.timedelta(minutes=15)
+    assert sch.resolve({"type": "sunset"}, dt.date(2026, 6, 21), {"latitude": None, "longitude": None}) is None
+
+
+class FakeBle:
+    """Minimal controller following the behaviour logged from the real S4."""
+    SERIAL, KEY = b"T8L04TEST0000001", bytes(range(16))
+
+    def __init__(self, light):
+        self.light, self.is_connected, self.got, self.frag = light, True, [], {}
+
+    async def write_gatt_char(self, _uuid, packet, response=False):
+        seq = struct.unpack("<H", packet[4:6])[0]
+        op = struct.unpack(">H", packet[7:9])[0]
+        body = packet[9:-1]
+        if op & 0x8000:
+            parts = self.frag.setdefault(seq, {})
+            parts[body[0] >> 4] = body[1:]
+            if len(parts) < body[0] & 15:
+                return
+            body, op = b"".join(parts[k] for k in sorted(parts)), op & ~0x8000
+
+        def reply(rop, plain, key=None):
+            if key:
+                plain, rop = p.encrypt(key, self.SERIAL, plain), rop | 0x4000
+            self.light._on_notify(None, bytearray(p.frame(seq, 1, rop, plain)))
+
+        if op == 0x0029:
+            reply(0x0829, b"\x00\xa2\x05ESP32\xa3\x08v3.0.7.9\xa4\x10" + self.SERIAL)
+        elif op == 0x4022:
+            reply(0x0822, b"\x00\xa1\x10" + self.KEY, self.light.initial_key)
+        elif op & 0x4000:
+            plain = p.decrypt(self.KEY, self.SERIAL, body)
+            self.got.append((op & ~0x4000, p.tlvs(plain)))
+            if op == 0x4200:
+                reply(0x0A00, b"\x00\xa1\x01\x00\xa2\x01\x5b\xa3\x01\x90", self.KEY)
+            else:
+                reply(op & ~0x4000 | 0x0800, b"\x00", self.KEY)
+
+    async def disconnect(self):
+        self.is_connected = False
+
+
+def test_ble_light_session_and_paint():
+    async def run():
+        light = BleLight(name="T8L04_TEST")
+
+        async def fake_connect():  # skip scanning; run the real handshake
+            light.client = FakeBle(light)
+            light.seq = 1
+            await light._send(0x0001, b"", type_value=1)
+            info = await light._request(0x0029, b"", type_value=1, encrypted=False)
+            light.serial = p.tlvs(info[1:])[0xA4]
+            reply = await light._request(0x0022, bytes.fromhex("a304e0e3ffff"), type_value=1, encrypted=True)
+            light.session_key = reply[3:19]
+            light.state["connected"] = True
+
+        light._connect = fake_connect
+        await light.refresh()
+        assert light.state["segments"] == 144 and light.state["power"] is False
+        await light.paint([[255, 0, 0, 0, 0]] * 10, "chase", 7, brightness=60)  # short list is padded
+        ops = [op for op, _ in light.client.got]
+        assert ops == [0x0200, 0x0201, 0x0201, 0x0206]
+        color = light.client.got[-1][1]
+        assert color[0xA3] == struct.pack("<H", 20000) and color[0xA5] == b"\x07"
+        assert color[0xA6][0] == 2 and len(light.lights) == 144
+        assert light.state["power"] is True and light.state["brightness"] == 60
+
+    asyncio.run(run())

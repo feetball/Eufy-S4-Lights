@@ -1,0 +1,24 @@
+services:
+  s4bridge:
+    build: .
+    image: s4bridge
+    container_name: s4bridge
+    restart: unless-stopped
+    # Host networking keeps the page on the host's port 8734 and avoids
+    # D-Bus peer-credential problems with the Bluetooth service.
+    network_mode: host
+    environment:
+      # Bluetooth name of your controller. Remove to use the strongest T8L light in range.
+      S4_NAME: T8L04_XXXX
+      # Your time zone, so schedules fire at local time.
+      TZ: America/Chicago
+      # S4_PORT: "8734"
+    volumes:
+      # The host's Bluetooth service (BlueZ) is reached through the system bus.
+      - /run/dbus:/run/dbus:ro
+      # Scenes, schedules and settings.
+      - ./data:/data
+    # Some hosts' AppArmor profile blocks D-Bus from containers. If the log
+    # says the bus is not permitted, uncomment:
+    # security_opt:
+    #   - apparmor:unconfined

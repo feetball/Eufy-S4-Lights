@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S4 Lights</title>
+<style>
+:root {
+  --dusk: #1b2230; --eave: #242d3f; --eave-2: #2c374d; --line: #3a4662;
+  --paper: #ece6d8; --muted: #98a4bb; --lamp: #f4b64a; --bad: #ee7b68; --good: #7fd1a0;
+  --radius: 10px;
+  font-family: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--dusk); color: var(--paper); font-size: 16px; line-height: 1.45; min-height: 100vh; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; background: var(--eave-2); border: 1px solid var(--line); border-radius: 8px; padding: .45rem .8rem; }
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--lamp); color: #2a1f08; border-color: var(--lamp); font-weight: 600; }
+button.quiet { background: none; border-color: transparent; color: var(--muted); padding: .3rem .5rem; }
+button.quiet:hover { color: var(--paper); }
+button.danger:hover { border-color: var(--bad); color: var(--bad); }
+button[aria-pressed="true"] { border-color: var(--lamp); color: var(--lamp); }
+:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
+input[type=text], input[type=number], input[type=time], select {
+  background: var(--dusk); border: 1px solid var(--line); border-radius: 8px; padding: .4rem .55rem; min-width: 0;
+}
+input[type=range] { accent-color: var(--lamp); width: 100%; }
+label { color: var(--muted); font-size: .9rem; }
+h1 { font-size: 1.25rem; margin: 0; font-weight: 600; letter-spacing: .01em; }
+h2 { font-size: 1.05rem; margin: 0 0 .6rem; font-weight: 600; }
+p { margin: .3rem 0 .8rem; max-width: 68ch; }
+.muted { color: var(--muted); }
+.small { font-size: .88rem; }
+
+header { display: flex; flex-wrap: wrap; gap: .8rem 1.4rem; align-items: center; padding: .9rem 1.2rem; }
+#link { font-size: .9rem; color: var(--muted); }
+#link .dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: var(--bad); margin-right: .35rem; }
+#link.on .dot { background: var(--good); }
+.master { margin-left: auto; display: flex; align-items: center; gap: .8rem; flex: 1 1 320px; max-width: 460px; }
+.master label { white-space: nowrap; }
+#power { min-width: 5.2rem; }
+#power[aria-pressed="true"] { background: var(--lamp); color: #2a1f08; border-color: var(--lamp); font-weight: 600; }
+
+/* The strip is the page: a roofline of bulbs against the dusk. */
+#roof { background: linear-gradient(#141a26, #1b2230 70%); border-block: 1px solid var(--line); padding: 1.1rem 1.2rem 1.3rem; }
+#strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(26px, 1fr)); gap: 9px 5px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.bulb { aspect-ratio: 1; border-radius: 50%; border: 1px solid #4a5674; background: #10151f; position: relative; }
+.bulb.lit { border-color: transparent; }
+.bulb.mark::after { content: attr(data-n); position: absolute; top: 104%; left: 50%; transform: translateX(-50%); font-size: .6rem; color: var(--muted); }
+#roofnote { display: flex; justify-content: space-between; gap: 1rem; margin-top: 1rem; font-size: .85rem; color: var(--muted); }
+
+nav { display: flex; gap: .2rem; padding: .6rem 1rem 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+nav button { background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: .55rem .8rem; color: var(--muted); white-space: nowrap; }
+nav button[aria-selected="true"] { color: var(--paper); border-bottom-color: var(--lamp); }
+main { padding: 1.2rem; max-width: 1180px; }
+section[hidden] { display: none; }
+
+.bench { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 1.4rem; }
+@media (max-width: 760px) { .bench { grid-template-columns: 1fr; } }
+.panel { background: var(--eave); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.row + .row, .field + .field, .row + .field, .field + .row { margin-top: .7rem; }
+.field { display: grid; gap: .25rem; align-content: start; }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: .7rem; align-items: start; }
+#chip { width: 3.2rem; height: 3.2rem; border-radius: 50%; border: 2px solid var(--line); flex: none; }
+input[type=color] { width: 3rem; height: 2.2rem; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: none; }
+.swatches { display: flex; flex-wrap: wrap; gap: .4rem; }
+.swatches button { width: 1.9rem; height: 1.9rem; border-radius: 50%; padding: 0; }
+#pattern { min-height: 2.1rem; }
+
+.list { display: grid; gap: .6rem; }
+.item { background: var(--eave); border: 1px solid var(--line); border-radius: var(--radius); padding: .7rem .9rem; display: grid; grid-template-columns: 1fr auto; gap: .4rem 1rem; align-items: center; }
+.item .name { font-weight: 600; }
+.mini { grid-column: 1 / -1; display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: #10151f; }
+.mini i { flex: 1; }
+.presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: .45rem; }
+.presets button { text-align: left; }
+.days { display: flex; gap: .3rem; flex-wrap: wrap; }
+.days label { border: 1px solid var(--line); border-radius: 8px; padding: .25rem .5rem; cursor: pointer; }
+.days input { position: absolute; opacity: 0; }
+.days label:has(input:checked) { border-color: var(--lamp); color: var(--lamp); }
+.days label:has(input:focus-visible) { outline: 2px solid var(--lamp); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; }
+
+#toast { position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); background: var(--paper); color: #1b2230; padding: .55rem .9rem; border-radius: 8px; max-width: min(92vw, 560px); box-shadow: 0 6px 24px #0008; display: none; }
+#toast.bad { background: var(--bad); color: #2a0d07; }
+#toast.show { display: block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>S4 Lights</h1>
+  <div id="link"><span class="dot"></span><span id="linktext">Connecting to the lights…</span></div>
+  <div class="master">
+    <button id="power" aria-pressed="false">Off</button>
+    <label for="bright">Brightness</label>
+    <input id="bright" type="range" min="1" max="100" value="80">
+    <span id="brightval" class="small muted">80%</span>
+  </div>
+</header>
+
+<div id="roof">
+  <div id="strip" role="group" aria-label="The lights, in order from the controller"></div>
+  <div id="roofnote"><span>Light 1 is nearest the controller.</span><span id="colorcount"></span></div>
+</div>
+
+<nav role="tablist">
+  <button role="tab" data-tab="paint" aria-selected="true">Paint</button>
+  <button role="tab" data-tab="scenes" aria-selected="false">Scenes</button>
+  <button role="tab" data-tab="presets" aria-selected="false">Presets</button>
+  <button role="tab" data-tab="schedules" aria-selected="false">Schedules</button>
+  <button role="tab" data-tab="settings" aria-selected="false">Settings</button>
+</nav>
+
+<main>
+<section id="tab-paint">
+  <div class="bench">
+    <div class="panel">
+      <h2>Colour</h2>
+      <div class="row">
+        <div id="chip"></div>
+        <input id="rgb" type="color" value="#ff3b1f" aria-label="Colour">
+        <button id="offcolor" class="quiet">Unlit</button>
+      </div>
+      <div class="field"><label for="warm">Warm white <span id="warmval">0</span></label><input id="warm" type="range" min="0" max="255" value="0"></div>
+      <div class="field"><label for="cool">Cool white <span id="coolval">0</span></label><input id="cool" type="range" min="0" max="255" value="0"></div>
+      <div class="field"><label>Quick colours</label><div id="swatches" class="swatches"></div></div>
+      <div class="field"><label>Recently used</label><div id="recent" class="swatches"></div></div>
+    </div>
+    <div>
+      <div class="panel">
+        <h2>Paint the strip</h2>
+        <div class="row" role="group" aria-label="Tool">
+          <button data-tool="brush" aria-pressed="true">Brush</button>
+          <button data-tool="gradient" aria-pressed="false">Gradient</button>
+          <button data-tool="pick" aria-pressed="false">Pick up a colour</button>
+          <button id="undo" class="quiet">Undo</button>
+        </div>
+        <p id="toolhelp" class="small muted">Drag across the lights to colour them.</p>
+        <div class="row">
+          <button id="fill">Fill every light</button>
+          <button id="clear">Turn every light off</button>
+        </div>
+        <div class="field">
+          <label>Repeating pattern: add colours, then lay them along the strip</label>
+          <div class="row">
+            <div id="pattern" class="swatches"></div>
+            <button id="patadd">Add current colour</button>
+            <button id="patclear" class="quiet">Empty</button>
+          </div>
+          <div class="row">
+            <label for="run">Lights per colour</label>
+            <input id="run" type="number" min="1" max="72" value="2" style="width:4.5rem">
+            <button id="patapply">Lay pattern</button>
+          </div>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:1rem">
+        <h2>Motion</h2>
+        <div class="split">
+          <div class="field"><label for="effect">Effect</label>
+            <select id="effect">
+              <option value="static">None (hold still)</option>
+              <option value="chase">Chase away from controller</option>
+              <option value="chase_reverse">Chase toward controller</option>
+              <option value="swap">Colours swap places</option>
+              <option value="fade">Fade between colours</option>
+              <option value="flash">Flash</option>
+              <option value="breathe">Breathe</option>
+            </select></div>
+          <div class="field"><label for="speed">Speed <span id="speedval">5</span></label><input id="speed" type="range" min="1" max="10" value="5"></div>
+        </div>
+        <div class="row">
+          <button id="send" class="primary">Send to lights</button>
+          <label><input id="live" type="checkbox" checked> Send as I paint</label>
+        </div>
+        <div class="row">
+          <input id="scenename" type="text" placeholder="Scene name" aria-label="Scene name" style="flex:1 1 160px">
+          <button id="savescene">Save as scene</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="tab-scenes" hidden>
+  <div class="row" style="margin-bottom:1rem">
+    <button id="export">Export scenes</button>
+    <button id="importbtn">Import scenes</button>
+    <input id="importfile" type="file" accept="application/json,.json" hidden>
+  </div>
+  <div id="scenelist" class="list"></div>
+</section>
+
+<section id="tab-presets" hidden>
+  <p class="muted">These animations were captured from the older E22 lights. They are untested on the S4, so the controller may reject some. Play one, and if you like it, save it as a scene so a schedule can use it.</p>
+  <div id="presetlist"></div>
+</section>
+
+<section id="tab-schedules" hidden>
+  <div class="bench">
+    <form id="schedform" class="panel">
+      <h2 id="schedtitle">New schedule</h2>
+      <div class="field"><label for="sname">Name</label><input id="sname" type="text" required></div>
+      <div class="field"><label for="sscene">Scene to show</label><select id="sscene" required></select></div>
+      <div class="split">
+        <div class="field"><label for="sstart">Turn on at</label>
+          <select id="sstart"><option value="sunset">Sunset</option><option value="clock">A set time</option><option value="sunrise">Sunrise</option></select>
+          <input id="sstarttime" type="time" value="18:00" hidden>
+          <input id="sstartoff" type="number" value="0" min="-720" max="720" aria-label="Minutes after (negative: before)">
+          <span id="sstartoffnote" class="small muted">minutes after (negative for before)</span></div>
+        <div class="field"><label for="send_">Turn off at</label>
+          <select id="send_"><option value="clock">A set time</option><option value="sunrise">Sunrise</option><option value="sunset">Sunset</option><option value="none">Leave on</option></select>
+          <input id="sendtime" type="time" value="23:00">
+          <input id="sendoff" type="number" value="0" min="-720" max="720" hidden aria-label="Minutes after (negative: before)"></div>
+      </div>
+      <div class="field"><label>Days (none ticked means every day)</label><div id="sdays" class="days"></div></div>
+      <div class="split">
+        <div class="field"><label for="sfrom">From (month-day)</label><input id="sfrom" type="text" placeholder="12-01" pattern="\d{1,2}-\d{1,2}"></div>
+        <div class="field"><label for="sto">Until (month-day)</label><input id="sto" type="text" placeholder="01-06" pattern="\d{1,2}-\d{1,2}"></div>
+      </div>
+      <div class="field"><label for="sbright">Brightness (blank keeps the scene's own)</label><input id="sbright" type="number" min="1" max="100" style="width:6rem"></div>
+      <div class="row"><button class="primary" type="submit" id="schedsave">Save schedule</button><button type="button" id="schedcancel" class="quiet" hidden>Cancel</button></div>
+    </form>
+    <div>
+      <div id="schedlist" class="list"></div>
+      <p id="sunwarn" class="small muted" hidden>Sunset and sunrise need your location. Add it under Settings.</p>
+    </div>
+  </div>
+</section>
+
+<section id="tab-settings" hidden>
+  <div class="bench">
+    <form id="setform" class="panel">
+      <h2>Location for sunset and sunrise</h2>
+      <div class="split">
+        <div class="field"><label for="lat">Latitude</label><input id="lat" type="number" step="any" min="-90" max="90" placeholder="30.72"></div>
+        <div class="field"><label for="lon">Longitude</label><input id="lon" type="number" step="any" min="-180" max="180" placeholder="-97.44"></div>
+      </div>
+      <div class="field"><label for="pal">Most colours sent at once (1 to 50)</label><input id="pal" type="number" min="1" max="50" style="width:6rem">
+        <span class="small muted">Lower this if the lights reject layouts with many colours. Closest colours are merged to fit.</span></div>
+      <div class="row"><button class="primary" type="submit">Save settings</button></div>
+    </form>
+    <div class="panel">
+      <h2>Controller</h2>
+      <dl id="devinfo"></dl>
+      <div class="row"><button id="refresh">Check the lights now</button></div>
+    </div>
+  </div>
+</section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const OFF = [0, 0, 0, 0, 0];
+let N = 144, lights = [], scenes = [], state = {}, settings = {};
+let color = [255, 59, 31, 0, 0], tool = "brush", pattern = [], recent = [];
+let undoStack = [], dragging = false, gradStart = null, gradBase = null, sendTimer = null, editingSchedule = null;
+
+// ---------------------------------------------------------------- helpers
+const same = (a, b) => a.every((v, i) => v === b[i]);
+function css(c) {  // how a five-channel light roughly looks
+  const r = Math.min(255, c[0] + c[3] * 1.0 + c[4] * 0.80);
+  const g = Math.min(255, c[1] + c[3] * 0.72 + c[4] * 0.90);
+  const b = Math.min(255, c[2] + c[3] * 0.38 + c[4] * 1.0);
+  return `rgb(${r | 0},${g | 0},${b | 0})`;
+}
+const isOff = (c) => c.every((v) => v === 0);
+const hex = (c) => "#" + c.slice(0, 3).map((v) => v.toString(16).padStart(2, "0")).join("");
+function toast(text, bad) {
+  const t = $("toast"); t.textContent = text; t.className = "show" + (bad ? " bad" : "");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => (t.className = ""), bad ? 7000 : 2600);
+}
+async function api(method, path, body) {
+  const res = await fetch(path, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `The bridge answered ${res.status}.`);
+  return data;
+}
+async function act(fn, done) {
+  try { const out = await fn(); if (done) toast(done); return out; }
+  catch (err) { toast(err.message, true); }
+}
+
+// ------------------------------------------------------------------ strip
+function buildStrip() {
+  const strip = $("strip"); strip.innerHTML = "";
+  for (let i = 0; i < N; i++) {
+    const b = document.createElement("div");
+    b.className = "bulb" + ((i + 1) % 12 === 0 || i === 0 ? " mark" : "");
+    b.dataset.i = i; b.dataset.n = i + 1;
+    strip.appendChild(b);
+  }
+  drawStrip();
+}
+function drawStrip() {
+  const bulbs = $("strip").children;
+  for (let i = 0; i < N; i++) {
+    const c = lights[i] || OFF, b = bulbs[i];
+    if (isOff(c)) { b.className = b.className.replace(" lit", ""); b.style.background = ""; b.style.boxShadow = ""; }
+    else { if (!b.classList.contains("lit")) b.classList.add("lit"); const k = css(c); b.style.background = k; b.style.boxShadow = `0 0 9px 1px ${k}`; }
+  }
+  const distinct = new Set(lights.map((c) => c.join(","))).size;
+  const limit = settings.palette_limit || 50;
+  $("colorcount").textContent = distinct > limit
+    ? `${distinct} colours painted. The lights take ${limit} at once, so the closest ones are merged.`
+    : `${distinct} ${distinct === 1 ? "colour" : "colours"} in use`;
+}
+function setLights(next, record = true) {
+  if (record) { undoStack.push(lights.map((c) => c.slice())); if (undoStack.length > 60) undoStack.shift(); }
+  lights = next; drawStrip();
+}
+function bulbAt(ev) {
+  const el = document.elementFromPoint(ev.clientX, ev.clientY);
+  return el && el.classList.contains("bulb") ? +el.dataset.i : null;
+}
+function lerp(a, b, t) { return a.map((v, i) => Math.round(v + (b[i] - v) * t)); }
+function stroke(i) {
+  if (i === null) return;
+  if (tool === "brush") { if (!same(lights[i], color)) { lights[i] = color.slice(); drawStrip(); } }
+  else if (tool === "gradient" && gradStart !== null) {
+    const next = gradBase.map((c) => c.slice()), from = gradBase[gradStart], lo = Math.min(gradStart, i), hi = Math.max(gradStart, i);
+    for (let k = lo; k <= hi; k++) next[k] = hi === lo ? color.slice() : lerp(from, color, Math.abs(k - gradStart) / (hi - lo));
+    lights = next; drawStrip();
+  }
+}
+$("strip").addEventListener("pointerdown", (ev) => {
+  const i = bulbAt(ev); if (i === null) return;
+  ev.preventDefault();
+  if (tool === "pick") { setColor(lights[i].slice()); setTool("brush"); return; }
+  undoStack.push(lights.map((c) => c.slice()));
+  dragging = true; $("strip").setPointerCapture(ev.pointerId);
+  if (tool === "gradient") { gradStart = i; gradBase = lights.map((c) => c.slice()); }
+  stroke(i);
+});
+$("strip").addEventListener("pointermove", (ev) => { if (dragging) stroke(bulbAt(ev)); });
+function endStroke() { if (!dragging) return; dragging = false; gradStart = null; remember(color); queueSend(); }
+$("strip").addEventListener("pointerup", endStroke);
+$("strip").addEventListener("pointercancel", endStroke);
+
+// ----------------------------------------------------------------- colour
+function setColor(c) {
+  color = c;
+  $("rgb").value = hex(c); $("warm").value = c[3]; $("cool").value = c[4];
+  $("warmval").textContent = c[3]; $("coolval").textContent = c[4];
+  $("chip").style.background = isOff(c) ? "#10151f" : css(c);
+}
+function readColor() {
+  const h = $("rgb").value;
+  setColor([parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16), +$("warm").value, +$("cool").value]);
+}
+["rgb", "warm", "cool"].forEach((id) => $(id).addEventListener("input", readColor));
+$("offcolor").onclick = () => setColor(OFF.slice());
+function swatchButtons(host, list, onpick) {
+  host.innerHTML = "";
+  list.forEach((c, idx) => {
+    const b = document.createElement("button");
+    b.style.background = isOff(c) ? "#10151f" : css(c);
+    b.title = isOff(c) ? "Unlit" : `R${c[0]} G${c[1]} B${c[2]} warm ${c[3]} cool ${c[4]}`;
+    b.setAttribute("aria-label", b.title);
+    b.onclick = () => onpick(c, idx);
+    host.appendChild(b);
+  });
+}
+const QUICK = [[255,0,0,0,0],[255,90,0,0,0],[255,190,0,0,0],[0,200,40,0,0],[0,170,200,0,0],[0,40,255,0,0],[130,0,255,0,0],[255,0,120,0,0],[0,0,0,255,0],[0,0,0,130,130],[0,0,0,0,255],OFF];
+function remember(c) {
+  if (isOff(c)) return;
+  recent = [c.slice(), ...recent.filter((r) => !same(r, c))].slice(0, 10);
+  swatchButtons($("recent"), recent, (k) => setColor(k.slice()));
+}
+
+// ------------------------------------------------------------------ tools
+const HELP = {
+  brush: "Drag across the lights to colour them.",
+  gradient: "Drag from one light to another. The first keeps its colour and blends into the current colour.",
+  pick: "Tap a light to copy its colour.",
+};
+function setTool(t) {
+  tool = t;
+  document.querySelectorAll("[data-tool]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tool === t));
+  $("toolhelp").textContent = HELP[t];
+}
+document.querySelectorAll("[data-tool]").forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
+$("undo").onclick = () => { if (undoStack.length) { lights = undoStack.pop(); drawStrip(); queueSend(); } };
+document.addEventListener("keydown", (ev) => { if ((ev.ctrlKey || ev.metaKey) && ev.key === "z" && !/INPUT|SELECT/.test(ev.target.tagName)) { ev.preventDefault(); $("undo").click(); } });
+$("fill").onclick = () => { setLights(Array.from({ length: N }, () => color.slice())); remember(color); queueSend(); };
+$("clear").onclick = () => { setLights(Array.from({ length: N }, () => OFF.slice())); queueSend(); };
+function drawPattern() { swatchButtons($("pattern"), pattern, (_c, idx) => { pattern.splice(idx, 1); drawPattern(); }); }
+$("patadd").onclick = () => { if (pattern.length < 12) { pattern.push(color.slice()); drawPattern(); } };
+$("patclear").onclick = () => { pattern = []; drawPattern(); };
+$("patapply").onclick = () => {
+  if (!pattern.length) return toast("Add at least one colour to the pattern first.", true);
+  const run = Math.max(1, +$("run").value || 1);
+  setLights(Array.from({ length: N }, (_, i) => pattern[Math.floor(i / run) % pattern.length].slice()));
+  queueSend();
+};
+
+// ------------------------------------------------------------------- send
+function payload() { return { lights, effect: $("effect").value, speed: +$("speed").value }; }
+async function sendNow() {
+  clearTimeout(sendTimer);
+  const out = await act(() => api("POST", "/api/paint", payload()));
+  if (out) showState(out);
+  return out;
+}
+function queueSend() { if (!$("live").checked) return; clearTimeout(sendTimer); sendTimer = setTimeout(sendNow, 450); }
+$("send").onclick = async () => { if (await sendNow()) toast("Sent to the lights"); };
+$("effect").onchange = queueSend;
+$("speed").oninput = () => { $("speedval").textContent = $("speed").value; };
+$("speed").onchange = queueSend;
+$("savescene").onclick = async () => {
+  const name = $("scenename").value.trim();
+  if (!name) return toast("Give the scene a name first.", true);
+  const saved = await act(() => api("POST", "/api/scenes", { ...payload(), name, kind: "paint" }), `Saved “${name}”`);
+  if (saved) { $("scenename").value = ""; loadScenes(); }
+};
+
+// ------------------------------------------------------------- top status
+function showState(s) {
+  state = s;
+  const link = $("link");
+  link.className = s.connected ? "on" : "";
+  $("linktext").textContent = s.connected
+    ? `${s.name || "Lights"} connected${s.mock ? " (simulated)" : ""}`
+    : (s.last_error || "Connecting to the lights…");
+  if (s.power !== null) { $("power").setAttribute("aria-pressed", s.power); $("power").textContent = s.power ? "On" : "Off"; }
+  if (s.brightness !== null && document.activeElement !== $("bright")) { $("bright").value = s.brightness; $("brightval").textContent = s.brightness + "%"; }
+  if (s.segments && s.segments !== N) {
+    N = s.segments;
+    lights = Array.from({ length: N }, (_, i) => lights[i] || OFF.slice());
+    buildStrip();
+  }
+  const info = [["Name", s.name], ["Serial number", s.serial], ["Firmware", s.firmware], ["Lights on the strip", s.segments],
+    ["Bluetooth signal", s.rssi != null ? `${s.rssi} dBm` : null], ["Bridge version", s.version]];
+  $("devinfo").innerHTML = "";
+  info.forEach(([k, v]) => { const dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = k; dd.textContent = v ?? "Not known yet"; $("devinfo").append(dt, dd); });
+}
+$("power").onclick = async () => { const out = await act(() => api("POST", "/api/power", { on: $("power").getAttribute("aria-pressed") !== "true" })); if (out) showState(out); };
+$("bright").oninput = () => { $("brightval").textContent = $("bright").value + "%"; };
+$("bright").onchange = async () => { const out = await act(() => api("POST", "/api/brightness", { value: +$("bright").value })); if (out) showState(out); };
+$("refresh").onclick = async () => { const out = await act(() => api("POST", "/api/refresh"), "The lights answered"); if (out) showState(out); };
+async function poll() { try { showState(await api("GET", "/api/state")); } catch { $("link").className = ""; $("linktext").textContent = "The bridge is not answering."; } }
+
+// ----------------------------------------------------------------- scenes
+function mini(sceneLights) {
+  const m = document.createElement("div"); m.className = "mini";
+  sceneLights.forEach((c) => { const i = document.createElement("i"); i.style.background = isOff(c) ? "#10151f" : css(c); m.appendChild(i); });
+  return m;
+}
+function btn(text, fn, cls) { const b = document.createElement("button"); b.textContent = text; if (cls) b.className = cls; b.onclick = fn; return b; }
+async function loadScenes() {
+  scenes = (await act(() => api("GET", "/api/scenes"))) || [];
+  const host = $("scenelist"); host.innerHTML = "";
+  if (!scenes.length) host.innerHTML = '<p class="muted">No scenes yet. Paint the strip, name it, and choose Save as scene.</p>';
+  scenes.forEach((s) => {
+    const item = document.createElement("div"); item.className = "item";
+    const left = document.createElement("div");
+    const name = document.createElement("div"); name.className = "name"; name.textContent = s.name;
+    const meta = document.createElement("div"); meta.className = "small muted";
+    meta.textContent = s.kind === "preset" ? `Preset: ${s.preset}` : (s.effect === "static" ? "Holds still" : `${$("effect").querySelector(`[value=${s.effect}]`).textContent}, speed ${s.speed}`);
+    left.append(name, meta);
+    const actions = document.createElement("div"); actions.className = "row";
+    actions.append(btn("Show", async () => { const out = await act(() => api("POST", `/api/scenes/${s.id}/apply`), `Showing “${s.name}”`); if (out) { showState(out); if (s.kind === "paint") setLights(s.lights.map((c) => c.slice())); } }, "primary"));
+    if (s.kind === "paint") actions.append(btn("Edit", () => { setLights(s.lights.map((c) => c.slice())); $("effect").value = s.effect; $("speed").value = s.speed; $("speedval").textContent = s.speed; $("scenename").value = s.name; showTab("paint"); }));
+    actions.append(btn("Delete", async () => { if (confirm(`Delete “${s.name}”?`)) { await act(() => api("DELETE", `/api/scenes/${s.id}`), "Deleted"); loadScenes(); } }, "quiet danger"));
+    item.append(left, actions);
+    if (s.kind === "paint") item.append(mini(s.lights));
+    host.appendChild(item);
+  });
+  const sel = $("sscene"), keep = sel.value; sel.innerHTML = "";
+  scenes.forEach((s) => sel.add(new Option(s.name, s.id)));
+  if (keep) sel.value = keep;
+}
+$("export").onclick = () => {
+  const blob = new Blob([JSON.stringify({ format: "s4bridge-scenes", version: 1, scenes: scenes.map(({ id, ...rest }) => rest) }, null, 1)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "s4-scenes.json"; a.click(); URL.revokeObjectURL(a.href);
+};
+$("importbtn").onclick = () => $("importfile").click();
+$("importfile").onchange = async (ev) => {
+  const file = ev.target.files[0]; if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const list = Array.isArray(data) ? data : data.scenes;
+    if (!Array.isArray(list)) throw new Error("That file has no scenes in it.");
+    let count = 0;
+    for (const scene of list) { await api("POST", "/api/scenes", scene); count++; }
+    toast(`Imported ${count} ${count === 1 ? "scene" : "scenes"}`);
+  } catch (err) { toast(err.message, true); }
+  ev.target.value = ""; loadScenes();
+};
+
+// ---------------------------------------------------------------- presets
+async function loadPresets() {
+  const names = (await act(() => api("GET", "/api/presets"))) || [];
+  const groups = {};
+  names.forEach((n) => { const [g, rest] = n.includes(":") ? n.split(/:(.*)/) : ["Other", n]; (groups[g] ||= []).push([n, rest]); });
+  const host = $("presetlist"); host.innerHTML = "";
+  Object.keys(groups).sort().forEach((g) => {
+    const h = document.createElement("h2"); h.textContent = g; h.style.marginTop = "1rem";
+    const grid = document.createElement("div"); grid.className = "presets";
+    groups[g].forEach(([full, label]) => grid.appendChild(btn(label, async () => {
+      const out = await act(() => api("POST", "/api/presets/apply", { name: full }), `Playing “${label}”`);
+      if (out) { showState(out); lastPreset = full; $("presetsave").hidden = false; $("presetsave").textContent = `Save “${label}” as a scene`; }
+    })));
+    host.append(h, grid);
+  });
+  const save = btn("", async () => { const label = lastPreset.split(/:(.*)/)[1] || lastPreset; await act(() => api("POST", "/api/scenes", { name: label, kind: "preset", preset: lastPreset }), `Saved “${label}”`); loadScenes(); }, "primary");
+  save.id = "presetsave"; save.hidden = true; save.style.marginTop = "1.2rem"; host.appendChild(save);
+}
+let lastPreset = null;
+
+// -------------------------------------------------------------- schedules
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+DAYS.forEach((d, i) => { const l = document.createElement("label"); l.innerHTML = `<input type="checkbox" value="${i}">${d}`; $("sdays").appendChild(l); });
+function syncTimeInputs() {
+  const s = $("sstart").value, e = $("send_").value;
+  $("sstarttime").hidden = s !== "clock"; $("sstartoff").hidden = s === "clock"; $("sstartoffnote").hidden = s === "clock";
+  $("sendtime").hidden = e !== "clock"; $("sendoff").hidden = e === "clock" || e === "none";
+}
+$("sstart").onchange = syncTimeInputs; $("send_").onchange = syncTimeInputs;
+function timeSpec(kind, time, off) { return kind === "none" ? null : kind === "clock" ? { type: "clock", time } : { type: kind, offset: +off || 0 }; }
+function describe(spec) {
+  if (!spec) return "stays on";
+  if (spec.type === "clock") return spec.time;
+  const o = spec.offset || 0;
+  return o === 0 ? spec.type : `${Math.abs(o)} min ${o < 0 ? "before" : "after"} ${spec.type}`;
+}
+function resetSchedForm() {
+  editingSchedule = null; $("schedform").reset(); $("schedtitle").textContent = "New schedule"; $("schedcancel").hidden = true; syncTimeInputs();
+}
+$("schedcancel").onclick = resetSchedForm;
+$("schedform").onsubmit = async (ev) => {
+  ev.preventDefault();
+  if (!$("sscene").value) return toast("Save a scene first, then schedule it.", true);
+  const body = {
+    name: $("sname").value, scene_id: $("sscene").value, enabled: true,
+    start: timeSpec($("sstart").value, $("sstarttime").value, $("sstartoff").value),
+    end: timeSpec($("send_").value, $("sendtime").value, $("sendoff").value),
+    days: [...$("sdays").querySelectorAll("input:checked")].map((c) => +c.value),
+    from: $("sfrom").value || null, to: $("sto").value || null, brightness: $("sbright").value ? +$("sbright").value : null,
+  };
+  if (editingSchedule) body.enabled = editingSchedule.enabled;
+  const ok = await act(() => editingSchedule ? api("PUT", `/api/schedules/${editingSchedule.id}`, body) : api("POST", "/api/schedules", body), "Schedule saved");
+  if (ok) { resetSchedForm(); loadSchedules(); }
+};
+async function loadSchedules() {
+  const list = (await act(() => api("GET", "/api/schedules"))) || [];
+  const host = $("schedlist"); host.innerHTML = "";
+  if (!list.length) host.innerHTML = '<p class="muted">No schedules yet. Pick a saved scene and when it should come on.</p>';
+  let needsSun = false;
+  list.forEach((s) => {
+    const scene = scenes.find((x) => x.id === s.scene_id);
+    const usesSun = [s.start, s.end].some((t) => t && t.type !== "clock");
+    if (usesSun && (settings.latitude == null || settings.longitude == null)) needsSun = true;
+    const item = document.createElement("div"); item.className = "item";
+    const left = document.createElement("div");
+    const name = document.createElement("div"); name.className = "name"; name.textContent = s.name + (s.enabled ? "" : " (paused)");
+    const meta = document.createElement("div"); meta.className = "small muted";
+    const days = s.days.length ? s.days.map((d) => DAYS[d]).join(" ") : "every day";
+    const window_ = s.from && s.to ? `, ${s.from} to ${s.to}` : "";
+    meta.textContent = `“${scene ? scene.name : "missing scene"}” on at ${describe(s.start)}, off: ${describe(s.end)}; ${days}${window_}`;
+    const next = document.createElement("div"); next.className = "small muted";
+    next.textContent = !s.enabled ? "" : s.next && s.next.start ? `Next on: ${s.next.start.replace("T", " ")}` : "No upcoming start in the next week";
+    left.append(name, meta, next);
+    const actions = document.createElement("div"); actions.className = "row";
+    actions.append(
+      btn(s.enabled ? "Pause" : "Resume", async () => { const { id, next: _n, ...rest } = s; await act(() => api("PUT", `/api/schedules/${id}`, { ...rest, enabled: !s.enabled })); loadSchedules(); }),
+      btn("Edit", () => {
+        editingSchedule = s; $("schedtitle").textContent = `Edit “${s.name}”`; $("schedcancel").hidden = false;
+        $("sname").value = s.name; $("sscene").value = s.scene_id;
+        $("sstart").value = s.start.type; $("sstarttime").value = s.start.time || "18:00"; $("sstartoff").value = s.start.offset || 0;
+        $("send_").value = s.end ? s.end.type : "none"; $("sendtime").value = (s.end && s.end.time) || "23:00"; $("sendoff").value = (s.end && s.end.offset) || 0;
+        $("sdays").querySelectorAll("input").forEach((c) => (c.checked = s.days.includes(+c.value)));
+        $("sfrom").value = s.from || ""; $("sto").value = s.to || ""; $("sbright").value = s.brightness || ""; syncTimeInputs();
+        $("sname").focus();
+      }),
+      btn("Delete", async () => { if (confirm(`Delete “${s.name}”?`)) { await act(() => api("DELETE", `/api/schedules/${s.id}`), "Deleted"); loadSchedules(); } }, "quiet danger"));
+    item.append(left, actions); host.appendChild(item);
+  });
+  $("sunwarn").hidden = !needsSun;
+}
+
+// --------------------------------------------------------------- settings
+async function loadSettings() {
+  settings = (await act(() => api("GET", "/api/settings"))) || {};
+  $("lat").value = settings.latitude ?? ""; $("lon").value = settings.longitude ?? ""; $("pal").value = settings.palette_limit ?? 50;
+}
+$("setform").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const out = await act(() => api("PUT", "/api/settings", { latitude: $("lat").value, longitude: $("lon").value, palette_limit: +$("pal").value }), "Settings saved");
+  if (out) { settings = out; drawStrip(); loadSchedules(); }
+};
+
+// ------------------------------------------------------------------- tabs
+function showTab(name) {
+  document.querySelectorAll("nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === name));
+  document.querySelectorAll("main > section").forEach((s) => (s.hidden = s.id !== "tab-" + name));
+  if (name === "schedules") loadSchedules();
+}
+document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
+
+// ------------------------------------------------------------------ start
+(async function start() {
+  swatchButtons($("swatches"), QUICK, (c) => setColor(c.slice()));
+  setColor(color); syncTimeInputs();
+  lights = Array.from({ length: N }, () => OFF.slice());
+  buildStrip();
+  await loadSettings();
+  await poll();
+  if (state.lights && state.lights.length) { lights = state.lights.map((c) => c.slice()); drawStrip(); }
+  await loadScenes(); loadPresets();
+  setInterval(poll, 3000);
+})();
+</script>
+</body>
+</html>
