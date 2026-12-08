@@ -12,6 +12,7 @@
   font-family: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; }
 body { background: var(--dusk); color: var(--paper); font-size: 16px; line-height: 1.45; min-height: 100vh; }
 button, input, select { font: inherit; color: inherit; }
@@ -89,7 +90,22 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; ma
 dt { color: var(--muted); }
 dd { margin: 0; }
 
+/* Named colours */
+.named { display: flex; flex-wrap: wrap; gap: .35rem; }
+.named button { display: inline-flex; align-items: center; gap: .4rem; padding: .3rem .6rem .3rem .4rem; font-size: .88rem; border-radius: 999px; }
+.named button i { width: 1rem; height: 1rem; border-radius: 50%; border: 1px solid #0006; flex: none; }
+.named button[aria-pressed="true"] { border-color: var(--lamp); color: var(--lamp); }
+
 /* Bluetooth tab */
+.connstate { display: flex; align-items: center; gap: .5rem; font-weight: 600; margin-bottom: .6rem; }
+.connstate .dot { width: .7rem; height: .7rem; border-radius: 50%; background: var(--bad); flex: none; }
+.connstate.on .dot { background: var(--good); }
+.connstate.paused .dot { background: var(--muted); }
+.connstate.busy .dot { background: var(--lamp); }
+#connerr { color: var(--bad); }
+#conninfo { margin-bottom: .8rem; }
+.wide { grid-column: 1 / -1; }
+button:disabled { opacity: .55; cursor: progress; }
 .scanbar { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: end; }
 .tablewrap { overflow-x: auto; margin-top: 1rem; border: 1px solid var(--line); border-radius: var(--radius); }
 table.seen { width: 100%; border-collapse: collapse; font-size: .92rem; }
@@ -150,7 +166,7 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
       </div>
       <div class="field"><label for="warm">Warm white <span id="warmval">0</span></label><input id="warm" type="range" min="0" max="255" value="0"></div>
       <div class="field"><label for="cool">Cool white <span id="coolval">0</span></label><input id="cool" type="range" min="0" max="255" value="0"></div>
-      <div class="field"><label>Quick colours</label><div id="swatches" class="swatches"></div></div>
+      <div class="field"><label>Colours</label><div id="swatches" class="named"></div></div>
       <div class="field"><label>Recently used</label><div id="recent" class="swatches"></div></div>
     </div>
     <div>
@@ -300,9 +316,34 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
       <p class="small muted" id="bttarget"></p>
     </div>
     <div class="panel">
-      <h2>What the adapter can hear</h2>
+      <h2>Connection</h2>
+      <div id="connstate" class="connstate"><span class="dot"></span><span id="conntext">Checking…</span></div>
+      <dl id="conninfo"></dl>
+      <p id="connerr" class="small" hidden></p>
+      <div class="row">
+        <button class="primary" id="btreconnect">Reconnect now</button>
+        <button id="btpause">Disconnect</button>
+      </div>
+      <div class="row">
+        <button id="btforget" class="danger" title="Clears the host's cached record of the controller (like bluetoothctl remove)">Forget device</button>
+        <button id="btreset" class="danger" title="Power-cycles the host's Bluetooth adapter">Reset Bluetooth adapter</button>
+      </div>
+      <p class="small muted">Disconnect lets the eufy app use the controller; the bridge stays off it until you press Connect.
+        If connecting keeps failing, try Forget device, then Reset Bluetooth adapter.</p>
+      <form id="targetform" class="field">
+        <label for="targetinput">Controller to use (Bluetooth name or address)</label>
+        <div class="row">
+          <input id="targetinput" type="text" placeholder="T8L04_1A2B or F4:9D:8A:F9:D8:2F" style="flex:1 1 200px" spellcheck="false" autocomplete="off">
+          <button type="submit">Use</button>
+          <button type="button" id="targetdefault" class="quiet">Back to default</button>
+        </div>
+      </form>
+    </div>
+    <div class="panel wide">
+      <h2>Find and pick your controller</h2>
+      <p class="small">Scan, then press <b>Use</b> next to your controller. The bridge switches to it straight away and remembers it.</p>
       <p class="small muted">Lists every Bluetooth device that advertised during the scan. Light controllers advertise
-        only every 15 to 20 seconds, so give it 30 seconds or more. Lights and commands wait until the scan ends.
+        only every 15 to 20 seconds, so give it 30 seconds or more.
         Signal: green is -80 dBm or better (fine for the lights), orange -80 to -90, red weaker than -90.</p>
       <div class="scanbar">
         <div class="field"><label for="scansecs">Listen for</label>
@@ -315,7 +356,7 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
   </div>
   <div class="tablewrap" id="scanwrap" hidden>
     <table class="seen">
-      <thead><tr><th>Name</th><th>Address</th><th>Signal</th><th title="Updates from BlueZ; repeats are dropped, so this is lower than the real advert rate">Updates</th><th>Notes</th></tr></thead>
+      <thead><tr><th>Pick</th><th>Name</th><th>Address</th><th>Signal</th><th title="Updates from BlueZ; repeats are dropped, so this is lower than the real advert rate">Updates</th><th>Notes</th></tr></thead>
       <tbody id="scanrows"></tbody>
     </table>
   </div>
@@ -427,6 +468,8 @@ function setColor(c) {
   $("rgb").value = hex(c); $("warm").value = c[3]; $("cool").value = c[4];
   $("warmval").textContent = c[3]; $("coolval").textContent = c[4];
   $("chip").style.background = isOff(c) ? "#10151f" : css(c);
+  const key = c.join(",");
+  document.querySelectorAll("#swatches button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.c === key));
 }
 function readColor() {
   const h = $("rgb").value;
@@ -445,7 +488,29 @@ function swatchButtons(host, list, onpick) {
     host.appendChild(b);
   });
 }
-const QUICK = [[255,0,0,0,0],[255,90,0,0,0],[255,190,0,0,0],[0,200,40,0,0],[0,170,200,0,0],[0,40,255,0,0],[130,0,255,0,0],[255,0,120,0,0],[0,0,0,255,0],[0,0,0,130,130],[0,0,0,0,255],OFF];
+// Named colours. The S4 has separate warm and cool white LEDs, so the whites
+// use those channels instead of mixing red, green and blue.
+const NAMED = [
+  ["Red", [255, 0, 0, 0, 0]], ["Orange", [255, 80, 0, 0, 0]], ["Amber", [255, 140, 0, 0, 0]],
+  ["Yellow", [255, 200, 0, 0, 0]], ["Lime", [150, 255, 0, 0, 0]], ["Green", [0, 255, 0, 0, 0]],
+  ["Teal", [0, 200, 120, 0, 0]], ["Cyan", [0, 220, 255, 0, 0]], ["Sky blue", [0, 120, 255, 0, 0]],
+  ["Blue", [0, 0, 255, 0, 0]], ["Indigo", [75, 0, 255, 0, 0]], ["Purple", [150, 0, 255, 0, 0]],
+  ["Magenta", [255, 0, 255, 0, 0]], ["Pink", [255, 30, 120, 0, 0]], ["Hot pink", [255, 0, 90, 0, 0]],
+  ["Warm white", [0, 0, 0, 255, 0]], ["Soft white", [0, 0, 0, 200, 90]], ["Daylight", [0, 0, 0, 130, 130]],
+  ["Cool white", [0, 0, 0, 0, 255]], ["Bright white", [0, 0, 0, 255, 255]], ["Off", OFF],
+];
+const QUICK = NAMED.map(([, c]) => c);
+function namedButtons(host) {
+  host.innerHTML = "";
+  NAMED.forEach(([name, c]) => {
+    const b = document.createElement("button"), dot = document.createElement("i");
+    dot.style.background = isOff(c) ? "#10151f" : css(c);
+    b.append(dot, name); b.title = `${name}: R${c[0]} G${c[1]} B${c[2]} warm ${c[3]} cool ${c[4]}`;
+    b.dataset.c = c.join(",");
+    b.onclick = () => setColor(c.slice());
+    host.appendChild(b);
+  });
+}
 function remember(c) {
   if (isOff(c)) return;
   recent = [c.slice(), ...recent.filter((r) => !same(r, c))].slice(0, 10);
@@ -612,6 +677,7 @@ function showState(s) {
   }
   const info = [["Name", s.name], ["Serial number", s.serial], ["Firmware", s.firmware], ["Lights on the strip", s.segments],
     ["Bluetooth signal", s.rssi != null ? `${s.rssi} dBm` : null], ["Bridge version", s.version]];
+  drawConn(s);
   $("devinfo").innerHTML = "";
   info.forEach(([k, v]) => { const dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = k; dd.textContent = v ?? "Not known yet"; $("devinfo").append(dt, dd); });
 }
@@ -801,8 +867,8 @@ function showAdapters(info) {
   $("bterror").hidden = !info.error; $("bterror").textContent = info.error || "";
   const t = info.target || {};
   $("bttarget").textContent = t.name || t.address
-    ? `The bridge is set to use ${t.name || t.address}. Change S4_NAME in docker-compose.yml to pick a different controller.`
-    : "No controller is set, so the bridge uses the strongest T8L light it hears. Set S4_NAME to pick one.";
+    ? `The bridge is set to use ${t.name || t.address}${t.saved ? " (picked here)" : " (from S4_NAME)"}. Change it under Connection or with Use in the scan results.`
+    : "No controller is set, so the bridge uses the strongest T8L light it hears. Pick one under Connection.";
 }
 function drawScan() {
   if (!lastScan) return;
@@ -810,6 +876,9 @@ function drawScan() {
   const list = lastScan.devices.filter((d) => !$("scannamed").checked || d.name);
   list.forEach((d) => {
     const tr = document.createElement("tr"); if (d.light) tr.className = "light";
+    const use = btn(d.target ? "In use" : "Use", () => chooseTarget(d.name ? { name: d.name } : { address: d.address }), d.light ? "" : "quiet");
+    use.disabled = d.target; use.title = "Make the bridge connect to this device";
+    cell(tr, use);
     cell(tr, d.name || "(no name)", d.name ? "" : "muted");
     cell(tr, d.address, "addr");
     cell(tr, signal(d.rssi_best));
@@ -827,6 +896,59 @@ function drawScan() {
   $("scanstatus").textContent = `Heard ${lastScan.devices.length} device${lastScan.devices.length === 1 ? "" : "s"} in ${lastScan.seconds} s`
     + (hidden ? `, ${hidden} without a name hidden` : "") + (lights ? "" : ". No eufy light among them.");
 }
+function drawConn(s) {
+  if (!$("connstate")) return;
+  const busy = drawConn.busy;
+  $("connstate").className = "connstate " + (busy ? "busy" : s.connected ? "on" : s.paused ? "paused" : "");
+  $("conntext").textContent = busy || (s.connected ? `Connected to ${s.name || "the controller"}`
+    : s.paused ? "Disconnected on purpose" : "Not connected, retrying every 30 s");
+  const t = s.target || {};
+  const rows = [["Controller", t.name || t.address || "Strongest T8L light in range"], ["Address", s.address],
+    ["Signal", s.rssi != null ? `${s.rssi} dBm` : null],
+    ["Last attempt", s.last_attempt ? new Date(s.last_attempt * 1000).toLocaleTimeString() : null]];
+  $("conninfo").innerHTML = "";
+  rows.forEach(([k, v]) => { if (v == null) return; const dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = k; dd.textContent = v; $("conninfo").append(dt, dd); });
+  $("connerr").hidden = !s.last_error || s.connected; $("connerr").textContent = s.last_error || "";
+  $("btpause").textContent = s.paused ? "Connect" : "Disconnect";
+  const dflt = s.default_target || {};
+  $("targetdefault").hidden = (t.name || null) === (dflt.name || null) && (t.address || null) === (dflt.address || null);
+  $("targetdefault").title = `Back to ${dflt.name || dflt.address || "the strongest T8L light"} (from S4_NAME / --name)`;
+  if (document.activeElement !== $("targetinput")) $("targetinput").value = t.name || t.address || "";
+}
+async function connAction(label, path, done, method = "POST", body) {
+  const buttons = ["btreconnect", "btpause", "btforget", "btreset"].map($);
+  buttons.forEach((b) => (b.disabled = true)); drawConn.busy = label; drawConn(state);
+  try {
+    const out = await act(() => api(method, path, body), done);
+    if (out) { showState(out); if (out.adapters) showAdapters({ ...out, target: out.target }); }
+    return out;
+  } finally { drawConn.busy = null; buttons.forEach((b) => (b.disabled = false)); drawConn(state); }
+}
+async function chooseTarget(body) {
+  const out = await connAction("Switching controller…", "/api/bluetooth/target", "Controller changed. Connecting…", "PUT", body);
+  if (out) { if (lastScan) { lastScan.devices.forEach((d) => (d.target = (body.name && d.name === body.name) || (body.address && d.address === body.address))); drawScan(); } loadBluetooth(); }
+}
+$("btreconnect").onclick = () => connAction("Connecting… (can take up to a minute)", "/api/bluetooth/connect", "Connected");
+$("btpause").onclick = () => state.paused
+  ? connAction("Connecting… (can take up to a minute)", "/api/bluetooth/connect", "Connected")
+  : connAction("Disconnecting…", "/api/bluetooth/disconnect", "Disconnected. The bridge will stay off until you press Connect.");
+$("btforget").onclick = async () => {
+  if (!confirm("Make this computer's Bluetooth forget the controller? The bridge finds it again on the next scan.")) return;
+  const out = await connAction("Forgetting…", "/api/bluetooth/forget");
+  if (out) toast(out.removed ? "Forgotten. The bridge will find it again." : "Nothing was cached for it, which is fine.");
+};
+$("btreset").onclick = () => {
+  if (!confirm("Turn this computer's Bluetooth adapter off and on again? Other Bluetooth devices on it reconnect afterwards.")) return;
+  connAction("Resetting the adapter…", "/api/bluetooth/reset-adapter", "Bluetooth adapter reset");
+};
+$("targetform").onsubmit = (ev) => {
+  ev.preventDefault();
+  const v = $("targetinput").value.trim();
+  if (!v) return toast("Type a controller name like T8L04_1A2B, or an address.", true);
+  chooseTarget(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(v) ? { address: v } : { name: v });
+};
+$("targetdefault").onclick = () => chooseTarget({ default: true });
+
 async function loadBluetooth() { const info = await act(() => api("GET", "/api/bluetooth")); if (info) showAdapters(info); }
 $("scannamed").onchange = drawScan;
 $("scanbtn").onclick = async () => {
@@ -851,7 +973,7 @@ document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => showTa
 
 // ------------------------------------------------------------------ start
 (async function start() {
-  swatchButtons($("swatches"), QUICK, (c) => setColor(c.slice()));
+  namedButtons($("swatches"));
   setColor(color); syncTimeInputs();
   lights = Array.from({ length: N }, () => OFF.slice());
   buildStrip();

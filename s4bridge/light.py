@@ -38,7 +38,13 @@ class BaseLight:
             "rssi": None,
             "last_error": None,
             "last_command": None,
+            "address": None,       # Bluetooth address of the controller last found
+            "paused": False,       # disconnected on purpose: no automatic reconnects
+            "last_attempt": None,  # when the bridge last tried to connect (epoch s)
         }
+        self.want_name: str | None = None
+        self.want_address: str | None = None
+        self.default_target: tuple[str | None, str | None] = (None, None)
         self.lights: list[p.Color] | None = None  # last layout we sent
         self.lock = asyncio.Lock()
 
@@ -56,7 +62,45 @@ class BaseLight:
         raise NotImplementedError
 
     def snapshot(self) -> dict:
-        return {**self.state, "mock": self.mock, "lights": self.lights}
+        return {**self.state, "mock": self.mock, "lights": self.lights,
+                "target": {"name": self.want_name, "address": self.want_address},
+                "default_target": {"name": self.default_target[0], "address": self.default_target[1]}}
+
+    # ------------------------------------------------- connection management
+    def _forget_identity(self) -> None:
+        for key in ("name", "serial", "firmware", "rssi", "segments", "power",
+                    "brightness", "cloud_id", "address", "last_error"):
+            self.state[key] = None
+
+    async def reconnect(self) -> dict:
+        """Drop any connection and connect again now; resumes if paused."""
+        async with self.lock:
+            self.state["paused"] = False
+            self.state["connected"] = True
+            self.state["last_error"] = None
+        return self.snapshot()
+
+    async def disconnect(self) -> dict:
+        """Let go of the controller and stop reconnecting until told to."""
+        async with self.lock:
+            self.state["connected"] = False
+            self.state["paused"] = True
+        return self.snapshot()
+
+    async def forget(self) -> bool:
+        """Clear the host's cached record of the controller."""
+        return True
+
+    async def reset_adapter(self) -> None:
+        """Power-cycle the host's Bluetooth adapter."""
+        await asyncio.sleep(0.2)
+
+    async def set_target(self, name: str | None, address: str | None) -> dict:
+        async with self.lock:
+            self.want_name, self.want_address = name, address
+            self._forget_identity()
+            self.state["paused"] = False
+        return self.snapshot()
 
     # ------------------------------------------------------ user actions
     async def set_power(self, on: bool) -> None:
@@ -109,7 +153,10 @@ class MockLight(BaseLight):
         self.state.update(
             connected=True, power=True, brightness=80, segments=segments,
             name="T8L04_MOCK", serial="T8L04MOCK0000001", firmware="mock", cloud_id=0,
+            address="AA:BB:CC:00:00:01",
         )
+        self.want_name = "T8L04_MOCK"
+        self.default_target = ("T8L04_MOCK", None)
         self.sent: list[tuple[int, bytes]] = []
 
     async def command(self, opcode: int, tail: bytes, label: str) -> None:
@@ -124,7 +171,7 @@ class MockLight(BaseLight):
     async def scan(self, seconds: float) -> dict:
         await asyncio.sleep(min(seconds, 1.0))
         return {**sc.MOCK_ADAPTERS, "seconds": seconds,
-                "devices": sc.mock_sightings().rows(want_name="T8L04_MOCK")}
+                "devices": sc.mock_sightings().rows(self.want_name, self.want_address)}
 
 
 class BleLight(BaseLight):
@@ -138,6 +185,7 @@ class BleLight(BaseLight):
         super().__init__()
         self.want_name = name
         self.want_address = address
+        self.default_target = (name, address)
         self.user_id = user_id
         self.initial_key = user_id[:16].encode("ascii")
         self.scan_seconds = scan_seconds
@@ -163,6 +211,9 @@ class BleLight(BaseLight):
 
     async def _poll(self) -> None:
         while True:
+            if self.state["paused"]:
+                await asyncio.sleep(1.0)
+                continue
             try:
                 await self.refresh()
             except LightError as exc:
@@ -172,15 +223,16 @@ class BleLight(BaseLight):
             await asyncio.sleep(POLL_SECONDS)
 
     async def scan(self, seconds: float) -> dict:
-        # Hold the lock so this never overlaps the bridge's own search for the
-        # controller; BlueZ allows one discovery per client at a time.
-        async with self.lock:
-            connected = self.client.address if self.client and self.client.is_connected else None
-            try:
-                seen = await sc.listen(seconds)
-            except Exception as exc:
-                detail = str(exc) or type(exc).__name__
-                raise LightError(f"Bluetooth scan failed ({detail}).") from exc
+        # No lock: the scan shares one discovery session with the bridge's own
+        # search (see scan.ScanHub), so it never waits for a connection attempt.
+        try:
+            seen = await sc.listen(seconds)
+        except Exception as exc:
+            if sc.no_adapter(exc):
+                raise LightError(sc.NO_ADAPTER) from exc
+            detail = str(exc) or type(exc).__name__
+            raise LightError(f"Bluetooth scan failed ({detail}).") from exc
+        connected = self.client.address if self.client and self.client.is_connected else None
         info = await sc.adapters()
         rows = seen.rows(self.want_name, self.want_address, connected)
         if connected and not any(r["connected"] for r in rows):
@@ -193,14 +245,69 @@ class BleLight(BaseLight):
             })
         return {**info, "seconds": seconds, "devices": rows}
 
+    async def reconnect(self) -> dict:
+        async with self.lock:
+            self.state["paused"] = False
+            await self._disconnect()
+            try:
+                await self._connect()
+            except LightError as exc:
+                self.state["last_error"] = str(exc)
+                raise
+        return self.snapshot()
+
+    async def disconnect(self) -> dict:
+        async with self.lock:
+            self.state["paused"] = True
+            await self._disconnect()
+            self.state["last_error"] = None
+        log.info("disconnected on request; automatic reconnects paused")
+        return self.snapshot()
+
+    async def forget(self) -> bool:
+        async with self.lock:
+            address = self.state.get("address") or self.want_address
+            if not address:
+                raise LightError("The bridge has not found the controller yet, so there is "
+                                 "nothing to forget. Run a scan first.")
+            await self._disconnect()
+            try:
+                removed = await sc.forget_device(address, await sc.first_adapter())
+            except sc.NoAdapter as exc:
+                raise LightError(str(exc)) from exc
+            except Exception as exc:
+                raise LightError(f"Could not make Bluetooth forget {address} ({exc}).") from exc
+        log.info("asked BlueZ to forget %s (removed=%s)", address, removed)
+        return removed
+
+    async def reset_adapter(self) -> None:
+        async with self.lock:
+            await self._disconnect()
+            try:
+                await sc.reset_adapter(await sc.first_adapter())
+            except sc.NoAdapter as exc:
+                raise LightError(str(exc)) from exc
+            except Exception as exc:
+                raise LightError(
+                    f"Could not reset the Bluetooth adapter ({exc}). Try "
+                    "`bluetoothctl power off` then `power on` on the host.") from exc
+        log.info("Bluetooth adapter power-cycled on request")
+
+    async def set_target(self, name: str | None, address: str | None) -> dict:
+        async with self.lock:
+            await self._disconnect()
+            self.want_name, self.want_address = name, address
+            self._forget_identity()
+            self.state["paused"] = False
+        log.info("controller set to %s", name or address or "strongest T8L light")
+        return self.snapshot()
+
     # --------------------------------------------------------- connection
     @property
     def ready(self) -> bool:
         return bool(self.client and self.client.is_connected and self.session_key)
 
     async def _find(self):
-        from bleak import BleakScanner
-
         if self.want_name or self.want_address:
             # A named controller: stop as soon as it is heard. Some go ~20 s
             # between adverts, so allow well over one interval.
@@ -214,8 +321,8 @@ class BleLight(BaseLight):
                     return True
                 return False
 
-            device = await BleakScanner.find_device_by_filter(
-                match, timeout=max(self.scan_seconds, TARGET_SCAN_SECONDS))
+            hit = await sc.wait_for(match, max(self.scan_seconds, TARGET_SCAN_SECONDS))
+            device = hit[0] if hit else None
             if device is None:
                 raise LightError(
                     f"Could not find {self.want_name or self.want_address} over Bluetooth in "
@@ -224,9 +331,10 @@ class BleLight(BaseLight):
                 )
             self.state["name"] = heard.get("name") or self.want_name
             self.state["rssi"] = heard.get("rssi")
+            self.state["address"] = device.address.upper()
             return device
 
-        found = await BleakScanner.discover(timeout=self.scan_seconds, return_adv=True)
+        found = await sc.collect(self.scan_seconds)
         best = None
         for device, adv in found.values():
             local = adv.local_name or device.name or ""
@@ -246,13 +354,22 @@ class BleLight(BaseLight):
             )
         self.state["name"] = best[2]
         self.state["rssi"] = best[1].rssi
+        self.state["address"] = best[0].address.upper()
         return best[0]
 
     async def _connect(self) -> None:
         from bleak import BleakClient
 
         await self._disconnect()
-        device = await self._find()
+        self.state["last_attempt"] = time.time()
+        try:
+            device = await self._find()
+        except LightError:
+            raise
+        except Exception as exc:
+            if sc.no_adapter(exc):
+                raise LightError(sc.NO_ADAPTER) from exc
+            raise LightError(f"Bluetooth search failed ({str(exc) or type(exc).__name__}).") from exc
         self.seq = 1
         self.session_key = None
         # The controller can go ~20 s between adverts and BlueZ must hear one to
@@ -396,6 +513,8 @@ class BleLight(BaseLight):
     # ----------------------------------------------------------- commands
     async def command(self, opcode: int, tail: bytes, label: str) -> None:
         async with self.lock:
+            if self.state["paused"]:
+                raise LightError("The bridge is disconnected on purpose. Press Connect on the Bluetooth tab.")
             last: Exception | None = None
             for attempt in range(2):
                 try:
@@ -423,6 +542,8 @@ class BleLight(BaseLight):
 
     async def refresh(self) -> dict:
         async with self.lock:
+            if self.state["paused"]:
+                raise LightError("The bridge is disconnected on purpose. Press Connect on the Bluetooth tab.")
             try:
                 if not self.ready:
                     await self._connect()

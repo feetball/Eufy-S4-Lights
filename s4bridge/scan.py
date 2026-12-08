@@ -5,6 +5,7 @@ Used by the Bluetooth tab, `POST /api/scan` and `python -m s4bridge --scan`.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from pathlib import Path
 
@@ -82,19 +83,89 @@ class Sightings:
         return out
 
 
-async def listen(seconds: float) -> Sightings:
-    """Scan for `seconds`, keeping every advertisement (not just the last)."""
-    from bleak import BleakScanner
+class ScanHub:
+    """One shared BlueZ discovery session for everything in this process.
 
+    BlueZ lets a client run only one discovery at a time ("Operation already
+    in progress"), so the bridge's search for its controller and a scan from
+    the Bluetooth tab both subscribe here instead of starting their own.
+    """
+
+    def __init__(self) -> None:
+        self.listeners: set = set()
+        self.scanner = None
+        self.lock = asyncio.Lock()
+
+    def _dispatch(self, device, adv) -> None:
+        for callback in list(self.listeners):
+            try:
+                callback(device, adv)
+            except Exception:  # one bad listener must not stop the others
+                pass
+
+    @contextlib.asynccontextmanager
+    async def subscribe(self, callback):
+        from bleak import BleakScanner
+
+        async with self.lock:
+            if self.scanner is None:
+                scanner = BleakScanner(self._dispatch)
+                await scanner.start()
+                self.scanner = scanner
+            self.listeners.add(callback)
+        try:
+            yield
+        finally:
+            async with self.lock:
+                self.listeners.discard(callback)
+                if not self.listeners and self.scanner is not None:
+                    scanner, self.scanner = self.scanner, None
+                    with contextlib.suppress(Exception):
+                        await scanner.stop()
+
+
+HUB = ScanHub()
+
+
+async def listen(seconds: float, hub: ScanHub = HUB) -> Sightings:
+    """Scan for `seconds`, keeping every advertisement (not just the last)."""
     seen = Sightings()
 
     def on_advert(device, adv) -> None:
         seen.add(device.address, adv.local_name or device.name, adv.rssi,
                  adv.service_uuids, adv.manufacturer_data)
 
-    async with BleakScanner(on_advert):
+    async with hub.subscribe(on_advert):
         await asyncio.sleep(seconds)
     return seen
+
+
+async def wait_for(match, timeout: float, hub: ScanHub = HUB):
+    """First (device, adv) for which `match(device, adv)` is true, or None."""
+    loop = asyncio.get_running_loop()
+    found: asyncio.Future = loop.create_future()
+
+    def on_advert(device, adv) -> None:
+        if not found.done() and match(device, adv):
+            found.set_result((device, adv))
+
+    async with hub.subscribe(on_advert):
+        try:
+            return await asyncio.wait_for(found, timeout)
+        except asyncio.TimeoutError:
+            return None
+
+
+async def collect(seconds: float, hub: ScanHub = HUB) -> dict:
+    """Latest (device, adv) per address heard in `seconds`."""
+    heard: dict = {}
+
+    def on_advert(device, adv) -> None:
+        heard[device.address] = (device, adv)
+
+    async with hub.subscribe(on_advert):
+        await asyncio.sleep(seconds)
+    return heard
 
 
 def _usb_details(hci: str) -> dict:
@@ -144,6 +215,73 @@ async def adapters() -> dict:
             **_usb_details(hci),
         })
     return {"adapters": found, "error": None if found else "BlueZ reports no Bluetooth adapter."}
+
+
+async def _bluez_call(fn):
+    """Run `fn(bus)` on a fresh system-bus connection, closing it afterwards."""
+    from dbus_fast import BusType
+    from dbus_fast.aio import MessageBus
+
+    bus = await asyncio.wait_for(MessageBus(bus_type=BusType.SYSTEM).connect(), 5)
+    try:
+        return await fn(bus)
+    finally:
+        bus.disconnect()
+
+
+async def _interface(bus, path: str, name: str):
+    intro = await bus.introspect("org.bluez", path)
+    return bus.get_proxy_object("org.bluez", path, intro).get_interface(name)
+
+
+async def reset_adapter(hci: str = "hci0") -> None:
+    """Power the adapter off and on again, as `bluetoothctl power off/on` does."""
+    from dbus_fast import Variant
+
+    async def run(bus):
+        props = await _interface(bus, f"/org/bluez/{hci}", "org.freedesktop.DBus.Properties")
+        await props.call_set("org.bluez.Adapter1", "Powered", Variant("b", False))
+        await asyncio.sleep(1.5)
+        await props.call_set("org.bluez.Adapter1", "Powered", Variant("b", True))
+        await asyncio.sleep(1.5)
+
+    await _bluez_call(run)
+
+
+async def forget_device(address: str, hci: str = "hci0") -> bool:
+    """Drop BlueZ's cached record of a device (like `bluetoothctl remove`)."""
+    path = f"/org/bluez/{hci}/dev_" + address.upper().replace(":", "_")
+
+    async def run(bus):
+        adapter = await _interface(bus, f"/org/bluez/{hci}", "org.bluez.Adapter1")
+        try:
+            await adapter.call_remove_device(path)
+        except Exception as exc:  # DoesNotExist: nothing cached, which is fine
+            if "DoesNotExist" in type(exc).__name__ or "does not exist" in str(exc).lower():
+                return False
+            raise
+        return True
+
+    return await _bluez_call(run)
+
+
+NO_ADAPTER = "No Bluetooth adapter found. Is the dongle plugged in? Check `lsusb` on the host."
+
+
+class NoAdapter(Exception):
+    pass
+
+
+def no_adapter(exc: BaseException) -> bool:
+    text = f"{type(exc).__name__} {exc}"
+    return "NotAvailable" in text or "No Bluetooth adapters" in text
+
+
+async def first_adapter() -> str:
+    info = await adapters()
+    if not info["adapters"]:
+        raise NoAdapter(NO_ADAPTER)
+    return info["adapters"][0]["id"]
 
 
 MOCK_ADAPTERS = {"adapters": [{

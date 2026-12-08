@@ -182,3 +182,53 @@ def test_mock_scan():
     out = asyncio.run(MockLight().scan(3))
     assert out["adapters"][0]["id"] == "hci0" and out["seconds"] == 3
     assert out["devices"][0]["name"] == "T8L04_MOCK" and out["devices"][0]["target"]
+
+
+def test_pause_retarget_and_saved_target(tmp_path):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from s4bridge.light import LightError
+    from s4bridge.server import build_app
+    from s4bridge.store import Store
+
+    async def run():
+        light = BleLight(name="T8C00_D82F")
+        light.state.update(name="T8C00_D82F", serial="X", address="F4:9D:8A:F9:D8:2F")
+        await light.disconnect()
+        assert light.state["paused"] and not light.state["connected"]
+        for call in (light.refresh(), light.set_power(True)):
+            try:
+                await call
+                raise AssertionError("should refuse while paused")
+            except LightError as exc:
+                assert "on purpose" in str(exc)
+
+        await light.set_target("T8L04_1A2B", None)
+        assert light.want_name == "T8L04_1A2B" and not light.state["paused"]
+        assert light.state["serial"] is None and light.state["address"] is None
+        assert light.default_target == ("T8C00_D82F", None)
+
+        # Through the API: saved, then restored on the next start, then reset.
+        light = BleLight(name="T8C00_D82F")
+        light.start = light.stop = _noop  # no Bluetooth in tests
+        store = Store(tmp_path / "data.json")
+        async with TestClient(TestServer(build_app(light, store))) as client:
+            bad = await client.put("/api/bluetooth/target", json={"address": "nope"})
+            assert bad.status == 400
+            res = await client.put("/api/bluetooth/target", json={"address": "aa:bb:cc:dd:ee:ff"})
+            body = await res.json()
+            assert res.status == 200 and body["target"] == {"name": None, "address": "AA:BB:CC:DD:EE:FF", "saved": True}
+
+        light2 = BleLight(name="T8C00_D82F")
+        light2.start = light2.stop = _noop
+        async with TestClient(TestServer(build_app(light2, Store(tmp_path / "data.json")))) as client:
+            assert light2.want_address == "AA:BB:CC:DD:EE:FF" and light2.want_name is None
+            res = await client.put("/api/bluetooth/target", json={"default": True})
+            assert (await res.json())["target"]["name"] == "T8C00_D82F"
+        assert Store(tmp_path / "data.json").data["settings"]["target"] is None
+
+    asyncio.run(run())
+
+
+async def _noop(*_args):
+    return None

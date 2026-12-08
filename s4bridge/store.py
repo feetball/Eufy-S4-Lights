@@ -10,7 +10,9 @@ from pathlib import Path
 DEFAULTS = {
     "scenes": [],
     "schedules": [],
-    "settings": {"latitude": None, "longitude": None, "palette_limit": 50},
+    # target: controller picked on the Bluetooth tab ({"name", "address"});
+    # None means use --name/--address (S4_NAME/S4_ADDRESS).
+    "settings": {"latitude": None, "longitude": None, "palette_limit": 50, "target": None},
 }
 
 

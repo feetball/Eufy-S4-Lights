@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 from pathlib import Path
 
 from aiohttp import web
@@ -237,8 +238,42 @@ def build_app(light: BaseLight, store: Store) -> web.Application:
 
     # bluetooth -----------------------------------------------------------
     def target() -> dict:
-        return {"name": getattr(light, "want_name", None),
-                "address": getattr(light, "want_address", None)}
+        return {"name": light.want_name, "address": light.want_address,
+                "saved": store.data["settings"].get("target") is not None}
+
+    async def post_connect(_request):
+        await light.reconnect()
+        return web.json_response(state_payload())
+
+    async def post_disconnect(_request):
+        await light.disconnect()
+        return web.json_response(state_payload())
+
+    async def post_forget(_request):
+        removed = await light.forget()
+        return web.json_response({**state_payload(), "removed": removed})
+
+    async def post_reset_adapter(_request):
+        await light.reset_adapter()
+        info = sc.MOCK_ADAPTERS if light.mock else await sc.adapters()
+        return web.json_response({**state_payload(), **info})
+
+    async def put_target(request):
+        body = await request.json()
+        if body.get("default"):
+            store.data["settings"]["target"] = None
+            name, address = light.default_target
+        else:
+            name = str(body.get("name") or "").strip()[:40] or None
+            address = str(body.get("address") or "").strip().upper() or None
+            if address and not re.fullmatch(r"[0-9A-F]{2}(:[0-9A-F]{2}){5}", address):
+                raise BadRequest("addresses look like F4:9D:8A:F9:D8:2F")
+            if not (name or address):
+                raise BadRequest("give a controller name or address")
+            store.data["settings"]["target"] = {"name": name, "address": address}
+        store.save()
+        await light.set_target(name, address)
+        return web.json_response({**state_payload(), "target": target()})
 
     async def get_bluetooth(_request):
         info = sc.MOCK_ADAPTERS if light.mock else await sc.adapters()
@@ -290,11 +325,19 @@ def build_app(light: BaseLight, store: Store) -> web.Application:
         web.delete("/api/schedules/{id}", delete_schedule),
         web.get("/api/bluetooth", get_bluetooth),
         web.post("/api/scan", post_scan),
+        web.post("/api/bluetooth/connect", post_connect),
+        web.post("/api/bluetooth/disconnect", post_disconnect),
+        web.post("/api/bluetooth/forget", post_forget),
+        web.post("/api/bluetooth/reset-adapter", post_reset_adapter),
+        web.put("/api/bluetooth/target", put_target),
         web.get("/api/settings", get_settings),
         web.put("/api/settings", put_settings),
     ])
 
     async def on_startup(_app):
+        saved = store.data["settings"].get("target")
+        if saved and not light.mock:
+            light.want_name, light.want_address = saved.get("name"), saved.get("address")
         await light.start()
         scheduler.start()
 
