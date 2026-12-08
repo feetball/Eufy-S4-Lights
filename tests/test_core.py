@@ -148,3 +148,37 @@ def test_ble_light_session_and_paint():
         assert light.state["power"] is True and light.state["brightness"] == 60
 
     asyncio.run(run())
+
+
+def test_scan_sightings_merge_and_sort():
+    from s4bridge import scan as sc
+
+    seen = sc.Sightings()
+    t = seen.started
+    seen.add("aa:00:00:00:00:01", None, -50, [], {0x004C: b"\x01"}, at=t + 1)
+    seen.add("AA:00:00:00:00:02", "T8C00_D82F", -80, ["0000FF09-0000-1000-8000-00805F9B34FB"], at=t + 17)
+    seen.add("AA:00:00:00:00:02", None, -70, [], {0xFFFF: b"\x01\xf4"}, at=t + 40)  # name kept, best rssi
+    seen.add("AA:00:00:00:00:03", "Speaker", -127, [], at=t + 2)  # -127 means "no reading"
+    seen.add("AA:00:00:00:00:04", "T8L04_1A2B", -90, [], at=t + 3)
+
+    rows = seen.rows(want_name="T8C00_D82F")
+    assert [r["address"] for r in rows] == [
+        "AA:00:00:00:00:02", "AA:00:00:00:00:04", "AA:00:00:00:00:03", "AA:00:00:00:00:01"]
+    lamp = rows[0]
+    assert lamp["target"] and lamp["light"] and not lamp["connected"]
+    assert lamp["name"] == "T8C00_D82F" and lamp["adverts"] == 2
+    assert (lamp["rssi"], lamp["rssi_best"]) == (-70, -70)
+    assert (lamp["first_seen"], lamp["last_seen"]) == (17.0, 40.0)
+    assert lamp["services"] == ["0000ff09-0000-1000-8000-00805f9b34fb"]
+    assert lamp["manufacturers"] == {"0xffff": "01f4"}
+    assert rows[1]["light"] and not rows[1]["target"]  # T8L name alone is enough
+    assert rows[2]["rssi"] is None
+    assert sc.clamp_seconds("abc") == 15.0 and sc.clamp_seconds(500) == 60.0 and sc.clamp_seconds(0) == 3.0
+
+
+def test_mock_scan():
+    from s4bridge.light import MockLight
+
+    out = asyncio.run(MockLight().scan(3))
+    assert out["adapters"][0]["id"] == "hci0" and out["seconds"] == 3
+    assert out["devices"][0]["name"] == "T8L04_MOCK" and out["devices"][0]["target"]

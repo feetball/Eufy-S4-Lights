@@ -8,6 +8,7 @@ from pathlib import Path
 from aiohttp import web
 
 from . import __version__, protocol as p
+from . import scan as sc
 from .light import BaseLight, LightError
 from .scheduler import Scheduler, next_events
 from .store import Store
@@ -234,6 +235,20 @@ def build_app(light: BaseLight, store: Store) -> web.Application:
         store.remove("schedules", request.match_info["id"])
         return web.json_response({"ok": True})
 
+    # bluetooth -----------------------------------------------------------
+    def target() -> dict:
+        return {"name": getattr(light, "want_name", None),
+                "address": getattr(light, "want_address", None)}
+
+    async def get_bluetooth(_request):
+        info = sc.MOCK_ADAPTERS if light.mock else await sc.adapters()
+        return web.json_response({**info, "target": target()})
+
+    async def post_scan(request):
+        body = await request.json() if request.can_read_body else {}
+        result = await light.scan(sc.clamp_seconds(body.get("seconds", 15)))
+        return web.json_response({**result, "target": target()})
+
     # settings ------------------------------------------------------------
     async def get_settings(_request):
         return web.json_response(store.data["settings"])
@@ -273,6 +288,8 @@ def build_app(light: BaseLight, store: Store) -> web.Application:
         web.post("/api/schedules", post_schedule),
         web.put("/api/schedules/{id}", put_schedule),
         web.delete("/api/schedules/{id}", delete_schedule),
+        web.get("/api/bluetooth", get_bluetooth),
+        web.post("/api/scan", post_scan),
         web.get("/api/settings", get_settings),
         web.put("/api/settings", put_settings),
     ])

@@ -8,12 +8,14 @@ import struct
 import time
 
 from . import protocol as p
+from . import scan as sc
 
 log = logging.getLogger("s4bridge.light")
 
 STEP_DELAY = 0.15
 ACK_TIMEOUT = 5.0
 POLL_SECONDS = 30.0
+TARGET_SCAN_SECONDS = 45.0
 
 
 class LightError(Exception):
@@ -47,6 +49,10 @@ class BaseLight:
         raise NotImplementedError
 
     async def refresh(self) -> dict:
+        raise NotImplementedError
+
+    async def scan(self, seconds: float) -> dict:
+        """What the Bluetooth adapter hears for `seconds`, plus the adapter itself."""
         raise NotImplementedError
 
     def snapshot(self) -> dict:
@@ -115,6 +121,11 @@ class MockLight(BaseLight):
     async def refresh(self) -> dict:
         return self.snapshot()
 
+    async def scan(self, seconds: float) -> dict:
+        await asyncio.sleep(min(seconds, 1.0))
+        return {**sc.MOCK_ADAPTERS, "seconds": seconds,
+                "devices": sc.mock_sightings().rows(want_name="T8L04_MOCK")}
+
 
 class BleLight(BaseLight):
     def __init__(
@@ -160,6 +171,28 @@ class BleLight(BaseLight):
                 log.exception("status poll crashed")
             await asyncio.sleep(POLL_SECONDS)
 
+    async def scan(self, seconds: float) -> dict:
+        # Hold the lock so this never overlaps the bridge's own search for the
+        # controller; BlueZ allows one discovery per client at a time.
+        async with self.lock:
+            connected = self.client.address if self.client and self.client.is_connected else None
+            try:
+                seen = await sc.listen(seconds)
+            except Exception as exc:
+                detail = str(exc) or type(exc).__name__
+                raise LightError(f"Bluetooth scan failed ({detail}).") from exc
+        info = await sc.adapters()
+        rows = seen.rows(self.want_name, self.want_address, connected)
+        if connected and not any(r["connected"] for r in rows):
+            # A connected controller stops advertising, so add it by hand.
+            rows.insert(0, {
+                "address": connected.upper(), "name": self.state.get("name"),
+                "rssi": None, "rssi_best": self.state.get("rssi"), "adverts": 0,
+                "first_seen": None, "last_seen": None, "services": [], "manufacturers": {},
+                "light": True, "target": True, "connected": True,
+            })
+        return {**info, "seconds": seconds, "devices": rows}
+
     # --------------------------------------------------------- connection
     @property
     def ready(self) -> bool:
@@ -167,6 +200,31 @@ class BleLight(BaseLight):
 
     async def _find(self):
         from bleak import BleakScanner
+
+        if self.want_name or self.want_address:
+            # A named controller: stop as soon as it is heard. Some go ~20 s
+            # between adverts, so allow well over one interval.
+            heard = {}
+
+            def match(device, adv) -> bool:
+                local = adv.local_name or device.name or ""
+                if (self.want_address and device.address.lower() == self.want_address.lower()) or (
+                        self.want_name and local == self.want_name):
+                    heard.update(rssi=adv.rssi, name=local)
+                    return True
+                return False
+
+            device = await BleakScanner.find_device_by_filter(
+                match, timeout=max(self.scan_seconds, TARGET_SCAN_SECONDS))
+            if device is None:
+                raise LightError(
+                    f"Could not find {self.want_name or self.want_address} over Bluetooth in "
+                    f"{max(self.scan_seconds, TARGET_SCAN_SECONDS):g} s. Close the eufy app, or check "
+                    "the Bluetooth tab to see whether the adapter can hear it."
+                )
+            self.state["name"] = heard.get("name") or self.want_name
+            self.state["rssi"] = heard.get("rssi")
+            return device
 
         found = await BleakScanner.discover(timeout=self.scan_seconds, return_adv=True)
         best = None
@@ -197,7 +255,9 @@ class BleLight(BaseLight):
         device = await self._find()
         self.seq = 1
         self.session_key = None
-        client = BleakClient(device, disconnected_callback=self._on_disconnect, timeout=20.0)
+        # The controller can go ~20 s between adverts and BlueZ must hear one to
+        # connect, so a 20 s timeout misses about every other attempt.
+        client = BleakClient(device, disconnected_callback=self._on_disconnect, timeout=45.0)
         try:
             await client.connect()
             self.client = client
@@ -235,8 +295,8 @@ class BleLight(BaseLight):
             await self._disconnect()
             detail = str(exc) or type(exc).__name__
             raise LightError(
-                f"Bluetooth connection failed ({detail}). The signal may be too weak, "
-                "or the eufy app is holding the connection."
+                f"Bluetooth connection failed ({detail}). The eufy app may be holding the "
+                "connection, or the signal is weaker than -80 dBm (see the Bluetooth tab)."
             ) from exc
 
     def _on_disconnect(self, _client) -> None:

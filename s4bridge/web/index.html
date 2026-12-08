@@ -48,6 +48,9 @@ header { display: flex; flex-wrap: wrap; gap: .8rem 1.4rem; align-items: center;
 #strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(26px, 1fr)); gap: 9px 5px; touch-action: none; user-select: none; -webkit-user-select: none; }
 .bulb { aspect-ratio: 1; border-radius: 50%; border: 1px solid #4a5674; background: #10151f; position: relative; }
 .bulb.lit { border-color: transparent; }
+.bulb.sel { outline: 2px dashed var(--lamp); outline-offset: 2px; }
+#strip.pasting .bulb { cursor: copy; }
+#cliptextarea { width: 100%; min-height: 4.5rem; background: var(--dusk); border: 1px solid var(--line); border-radius: 8px; padding: .4rem .55rem; font: .8rem ui-monospace, Menlo, Consolas, monospace; color: inherit; }
 .bulb.mark::after { content: attr(data-n); position: absolute; top: 104%; left: 50%; transform: translateX(-50%); font-size: .6rem; color: var(--muted); }
 #roofnote { display: flex; justify-content: space-between; gap: 1rem; margin-top: 1rem; font-size: .85rem; color: var(--muted); }
 
@@ -86,6 +89,24 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; ma
 dt { color: var(--muted); }
 dd { margin: 0; }
 
+/* Bluetooth tab */
+.scanbar { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: end; }
+.tablewrap { overflow-x: auto; margin-top: 1rem; border: 1px solid var(--line); border-radius: var(--radius); }
+table.seen { width: 100%; border-collapse: collapse; font-size: .92rem; }
+table.seen th, table.seen td { text-align: left; padding: .45rem .7rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.seen th { color: var(--muted); font-weight: 600; background: var(--eave); position: sticky; top: 0; }
+table.seen tr:last-child td { border-bottom: 0; }
+table.seen tr.light td { background: #2a2a24; }
+table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .85rem; }
+.tag { display: inline-block; font-size: .75rem; border: 1px solid var(--line); border-radius: 999px; padding: 0 .45rem; margin-right: .25rem; color: var(--muted); }
+.tag.lamp { border-color: var(--lamp); color: var(--lamp); }
+.tag.good { border-color: var(--good); color: var(--good); }
+.sig { display: inline-flex; align-items: end; gap: 2px; height: 12px; margin-right: .4rem; vertical-align: -1px; }
+.sig i { width: 3px; background: var(--line); border-radius: 1px; }
+.sig i.on { background: var(--good); }
+.sig.weak i.on { background: var(--lamp); }
+.sig.bad i.on { background: var(--bad); }
+
 #toast { position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); background: var(--paper); color: #1b2230; padding: .55rem .9rem; border-radius: 8px; max-width: min(92vw, 560px); box-shadow: 0 6px 24px #0008; display: none; }
 #toast.bad { background: var(--bad); color: #2a0d07; }
 #toast.show { display: block; }
@@ -114,6 +135,7 @@ dd { margin: 0; }
   <button role="tab" data-tab="presets" aria-selected="false">Presets</button>
   <button role="tab" data-tab="schedules" aria-selected="false">Schedules</button>
   <button role="tab" data-tab="settings" aria-selected="false">Settings</button>
+  <button role="tab" data-tab="bluetooth" aria-selected="false">Bluetooth</button>
 </nav>
 
 <main>
@@ -138,12 +160,28 @@ dd { margin: 0; }
           <button data-tool="brush" aria-pressed="true">Brush</button>
           <button data-tool="gradient" aria-pressed="false">Gradient</button>
           <button data-tool="pick" aria-pressed="false">Pick up a colour</button>
+          <button data-tool="select" aria-pressed="false">Select</button>
           <button id="undo" class="quiet">Undo</button>
         </div>
         <p id="toolhelp" class="small muted">Drag across the lights to colour them.</p>
         <div class="row">
           <button id="fill">Fill every light</button>
           <button id="clear">Turn every light off</button>
+        </div>
+        <div class="field">
+          <label>Copy and paste lights</label>
+          <div class="row">
+            <button id="copysel" title="Ctrl+C">Copy</button>
+            <button id="pastebtn" title="Ctrl+V">Paste</button>
+            <label class="small"><input type="checkbox" id="pasterepeat"> Repeat to the end</label>
+            <button id="cliptextbtn" class="quiet">Paste text…</button>
+          </div>
+          <p id="clipinfo" class="small muted">Use Select to drag over some lights, then Copy. Nothing selected copies the whole strip.</p>
+          <div id="cliptextbox" class="field" hidden>
+            <label for="cliptextarea">Pattern as text: copy it from here, or paste one in</label>
+            <textarea id="cliptextarea" spellcheck="false"></textarea>
+            <div class="row"><button id="cliptextuse">Use pasted text</button><button id="cliptextclose" class="quiet">Close</button></div>
+          </div>
         </div>
         <div class="field">
           <label>Repeating pattern: add colours, then lay them along the strip</label>
@@ -252,6 +290,36 @@ dd { margin: 0; }
     </div>
   </div>
 </section>
+
+<section id="tab-bluetooth" hidden>
+  <div class="bench">
+    <div class="panel">
+      <h2>Bluetooth adapter</h2>
+      <dl id="btadapter"><dt>Adapter</dt><dd>Checking…</dd></dl>
+      <p id="bterror" class="small" style="color:var(--bad)" hidden></p>
+      <p class="small muted" id="bttarget"></p>
+    </div>
+    <div class="panel">
+      <h2>What the adapter can hear</h2>
+      <p class="small muted">Lists every Bluetooth device that advertised during the scan. Light controllers advertise
+        only every 15 to 20 seconds, so give it 30 seconds or more. Lights and commands wait until the scan ends.
+        Signal: green is -80 dBm or better (fine for the lights), orange -80 to -90, red weaker than -90.</p>
+      <div class="scanbar">
+        <div class="field"><label for="scansecs">Listen for</label>
+          <select id="scansecs"><option value="10">10 seconds</option><option value="30" selected>30 seconds</option><option value="60">60 seconds</option></select></div>
+        <label class="row small"><input type="checkbox" id="scannamed"> Only devices with a name</label>
+        <button class="primary" id="scanbtn">Scan</button>
+        <span id="scanstatus" class="small muted" role="status"></span>
+      </div>
+    </div>
+  </div>
+  <div class="tablewrap" id="scanwrap" hidden>
+    <table class="seen">
+      <thead><tr><th>Name</th><th>Address</th><th>Signal</th><th title="Updates from BlueZ; repeats are dropped, so this is lower than the real advert rate">Updates</th><th>Notes</th></tr></thead>
+      <tbody id="scanrows"></tbody>
+    </table>
+  </div>
+</section>
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
 
@@ -261,6 +329,7 @@ const $ = (id) => document.getElementById(id);
 const OFF = [0, 0, 0, 0, 0];
 let N = 144, lights = [], scenes = [], state = {}, settings = {};
 let color = [255, 59, 31, 0, 0], tool = "brush", pattern = [], recent = [];
+let sel = null, selStart = null, clip = null, pasteArmed = false;
 let undoStack = [], dragging = false, gradStart = null, gradBase = null, sendTimer = null, editingSchedule = null;
 
 // ---------------------------------------------------------------- helpers
@@ -303,6 +372,7 @@ function drawStrip() {
   const bulbs = $("strip").children;
   for (let i = 0; i < N; i++) {
     const c = lights[i] || OFF, b = bulbs[i];
+    b.classList.toggle("sel", !!sel && i >= sel.lo && i <= sel.hi);
     if (isOff(c)) { b.className = b.className.replace(" lit", ""); b.style.background = ""; b.style.boxShadow = ""; }
     else { if (!b.classList.contains("lit")) b.classList.add("lit"); const k = css(c); b.style.background = k; b.style.boxShadow = `0 0 9px 1px ${k}`; }
   }
@@ -323,6 +393,7 @@ function bulbAt(ev) {
 function lerp(a, b, t) { return a.map((v, i) => Math.round(v + (b[i] - v) * t)); }
 function stroke(i) {
   if (i === null) return;
+  if (tool === "select") { sel = { lo: Math.min(selStart, i), hi: Math.max(selStart, i) }; drawStrip(); showClipInfo(); return; }
   if (tool === "brush") { if (!same(lights[i], color)) { lights[i] = color.slice(); drawStrip(); } }
   else if (tool === "gradient" && gradStart !== null) {
     const next = gradBase.map((c) => c.slice()), from = gradBase[gradStart], lo = Math.min(gradStart, i), hi = Math.max(gradStart, i);
@@ -334,13 +405,19 @@ $("strip").addEventListener("pointerdown", (ev) => {
   const i = bulbAt(ev); if (i === null) return;
   ev.preventDefault();
   if (tool === "pick") { setColor(lights[i].slice()); setTool("brush"); return; }
+  if (pasteArmed) { pasteAt(i); return; }
+  if (tool === "select") { selStart = i; dragging = true; $("strip").setPointerCapture(ev.pointerId); stroke(i); return; }
   undoStack.push(lights.map((c) => c.slice()));
   dragging = true; $("strip").setPointerCapture(ev.pointerId);
   if (tool === "gradient") { gradStart = i; gradBase = lights.map((c) => c.slice()); }
   stroke(i);
 });
 $("strip").addEventListener("pointermove", (ev) => { if (dragging) stroke(bulbAt(ev)); });
-function endStroke() { if (!dragging) return; dragging = false; gradStart = null; remember(color); queueSend(); }
+function endStroke() {
+  if (!dragging) return; dragging = false; gradStart = null;
+  if (tool === "select") { selStart = null; return; }
+  remember(color); queueSend();
+}
 $("strip").addEventListener("pointerup", endStroke);
 $("strip").addEventListener("pointercancel", endStroke);
 
@@ -380,15 +457,17 @@ const HELP = {
   brush: "Drag across the lights to colour them.",
   gradient: "Drag from one light to another. The first keeps its colour and blends into the current colour.",
   pick: "Tap a light to copy its colour.",
+  select: "Drag across lights to select them, then Copy. Press Esc to clear the selection.",
 };
 function setTool(t) {
-  tool = t;
+  tool = t; armPaste(false);
+  if (t !== "select" && sel) { sel = null; drawStrip(); showClipInfo(); }
   document.querySelectorAll("[data-tool]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tool === t));
   $("toolhelp").textContent = HELP[t];
 }
 document.querySelectorAll("[data-tool]").forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
 $("undo").onclick = () => { if (undoStack.length) { lights = undoStack.pop(); drawStrip(); queueSend(); } };
-document.addEventListener("keydown", (ev) => { if ((ev.ctrlKey || ev.metaKey) && ev.key === "z" && !/INPUT|SELECT/.test(ev.target.tagName)) { ev.preventDefault(); $("undo").click(); } });
+document.addEventListener("keydown", (ev) => { if ((ev.ctrlKey || ev.metaKey) && ev.key === "z" && !/INPUT|SELECT|TEXTAREA/.test(ev.target.tagName)) { ev.preventDefault(); $("undo").click(); } });
 $("fill").onclick = () => { setLights(Array.from({ length: N }, () => color.slice())); remember(color); queueSend(); };
 $("clear").onclick = () => { setLights(Array.from({ length: N }, () => OFF.slice())); queueSend(); };
 function drawPattern() { swatchButtons($("pattern"), pattern, (_c, idx) => { pattern.splice(idx, 1); drawPattern(); }); }
@@ -400,6 +479,101 @@ $("patapply").onclick = () => {
   setLights(Array.from({ length: N }, (_, i) => pattern[Math.floor(i / run) % pattern.length].slice()));
   queueSend();
 };
+
+// ------------------------------------------------------- copy and paste
+// Text form, one light per item as 10 hex digits (red green blue warm cool):
+//   s4lights:ff3b1f0000,ff3b1f0000,000000ff00
+// A JSON list of [r, g, b, warm, cool] lists is accepted too.
+const CLIP_PREFIX = "s4lights:";
+function clipToText(list) { return CLIP_PREFIX + list.map((c) => c.map((v) => v.toString(16).padStart(2, "0")).join("")).join(","); }
+function textToClip(text) {
+  text = (text || "").trim();
+  let list = null;
+  if (text.toLowerCase().startsWith(CLIP_PREFIX)) {
+    const items = text.slice(CLIP_PREFIX.length).split(/[\s,]+/).filter(Boolean);
+    if (items.every((h) => /^[0-9a-f]{10}$/i.test(h)))
+      list = items.map((h) => [0, 2, 4, 6, 8].map((k) => parseInt(h.slice(k, k + 2), 16)));
+  } else if (text.startsWith("[")) {
+    try {
+      const data = JSON.parse(text);
+      if (Array.isArray(data) && data.every((c) => Array.isArray(c) && c.length === 5 && c.every((v) => Number.isInteger(v) && v >= 0 && v <= 255)))
+        list = data;
+    } catch { /* not JSON */ }
+  }
+  return list && list.length ? list.slice(0, 1000) : null;
+}
+function showClipInfo() {
+  const parts = [];
+  if (sel) parts.push(`Selected lights ${sel.lo + 1}–${sel.hi + 1} (${sel.hi - sel.lo + 1}).`);
+  if (clip) parts.push(`Copied ${clip.length} light${clip.length === 1 ? "" : "s"}.`);
+  if (pasteArmed) parts.push("Tap the light where the paste should start.");
+  $("clipinfo").textContent = parts.join(" ") || "Use Select to drag over some lights, then Copy. Nothing selected copies the whole strip.";
+}
+function armPaste(on) {
+  pasteArmed = on && !!clip;
+  $("pastebtn").setAttribute("aria-pressed", pasteArmed);
+  $("strip").classList.toggle("pasting", pasteArmed);
+  showClipInfo();
+}
+function copyLights() {
+  clip = (sel ? lights.slice(sel.lo, sel.hi + 1) : lights).map((c) => c.slice());
+  const text = clipToText(clip);
+  // Over plain http the async clipboard API is blocked; a copy command fired
+  // from a click still works and lands in our copy handler below.
+  copyLights.pending = text;
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  copyLights.pending = null;
+  $("cliptextarea").value = text;
+  if (!ok) { $("cliptextbox").hidden = false; $("cliptextarea").select(); }
+  showClipInfo();
+  toast(`Copied ${clip.length} light${clip.length === 1 ? "" : "s"}` + (ok ? "" : ". Copy the text below to share it."));
+}
+function pasteAt(i) {
+  if (!clip) return;
+  const next = lights.map((c) => c.slice());
+  const end = $("pasterepeat").checked ? N : Math.min(N, i + clip.length);
+  for (let k = i; k < end; k++) next[k] = clip[(k - i) % clip.length].slice();
+  setLights(next); queueSend(); armPaste(false);
+  toast(`Pasted at light ${i + 1}`);
+}
+function takeClip(list, source) {
+  clip = list; showClipInfo();
+  if (sel) pasteAt(sel.lo);  // a selection marks where to paste
+  else { armPaste(true); toast(`${source}: ${clip.length} light${clip.length === 1 ? "" : "s"}. Tap where it should start.`); }
+}
+$("copysel").onclick = copyLights;
+$("pastebtn").onclick = () => {
+  if (!clip) return toast("Copy some lights first, or use Paste text… for a pattern someone sent you.", true);
+  if (sel) pasteAt(sel.lo); else armPaste(!pasteArmed);
+};
+$("cliptextbtn").onclick = () => { $("cliptextbox").hidden = false; $("cliptextarea").value = clip ? clipToText(clip) : ""; $("cliptextarea").focus(); $("cliptextarea").select(); };
+$("cliptextclose").onclick = () => { $("cliptextbox").hidden = true; };
+$("cliptextuse").onclick = () => {
+  const list = textToClip($("cliptextarea").value);
+  if (!list) return toast("That text is not a light pattern. It should start with s4lights:", true);
+  $("cliptextbox").hidden = true; takeClip(list, "Pattern ready");
+};
+const typing = (el) => /INPUT|SELECT|TEXTAREA/.test(el.tagName) || el.isContentEditable;
+const onPaintTab = () => !$("tab-paint").hidden;
+document.addEventListener("copy", (ev) => {
+  if (copyLights.pending) { ev.clipboardData.setData("text/plain", copyLights.pending); ev.preventDefault(); return; }
+  if (typing(ev.target) || !onPaintTab() || String(getSelection())) return;
+  ev.preventDefault();
+  copyLights.pending = null;
+  clip = (sel ? lights.slice(sel.lo, sel.hi + 1) : lights).map((c) => c.slice());
+  ev.clipboardData.setData("text/plain", clipToText(clip));
+  showClipInfo(); toast(`Copied ${clip.length} light${clip.length === 1 ? "" : "s"}`);
+});
+document.addEventListener("paste", (ev) => {
+  if (typing(ev.target) || !onPaintTab()) return;
+  const list = textToClip(ev.clipboardData.getData("text/plain"));
+  if (!list) { if (clip) { ev.preventDefault(); takeClip(clip, "Pasting"); } return; }
+  ev.preventDefault(); takeClip(list, "Pasted pattern");
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && (sel || pasteArmed)) { sel = null; armPaste(false); drawStrip(); showClipInfo(); }
+});
 
 // ------------------------------------------------------------------- send
 function payload() { return { lights, effect: $("effect").value, speed: +$("speed").value }; }
@@ -597,11 +771,81 @@ $("setform").onsubmit = async (ev) => {
   if (out) { settings = out; drawStrip(); loadSchedules(); }
 };
 
+// -------------------------------------------------------------- bluetooth
+let lastScan = null;
+function cell(tr, content, cls) {
+  const td = document.createElement("td"); if (cls) td.className = cls;
+  if (content instanceof Node) td.appendChild(content); else td.textContent = content ?? "";
+  tr.appendChild(td); return td;
+}
+function tag(text, cls) { const t = document.createElement("span"); t.className = "tag " + (cls || ""); t.textContent = text; return t; }
+function signal(rssi) {
+  const wrap = document.createElement("span");
+  if (rssi == null) { wrap.textContent = "—"; return wrap; }
+  // Bluetooth LE: -80 dBm or better is fine for the lights; -90 is the edge.
+  const bars = rssi >= -60 ? 4 : rssi >= -70 ? 3 : rssi >= -80 ? 2 : 1;
+  const sig = document.createElement("span"); sig.className = "sig" + (rssi < -90 ? " bad" : rssi < -80 ? " weak" : "");
+  for (let i = 1; i <= 4; i++) { const b = document.createElement("i"); b.style.height = (i * 3) + "px"; if (i <= bars) b.className = "on"; sig.appendChild(b); }
+  wrap.append(sig, `${rssi} dBm`); return wrap;
+}
+function showAdapters(info) {
+  const dl = $("btadapter"); dl.innerHTML = "";
+  (info.adapters || []).forEach((a) => {
+    const usb = [a.manufacturer, a.product].filter(Boolean).join(" ");
+    [["Adapter", a.id], ["Device", usb || null], ["USB id", a.usb_id], ["Address", a.address], ["Host name", a.name],
+     ["Powered", a.powered ? "Yes" : "No — turn Bluetooth on for the host"]].forEach(([k, v]) => {
+      if (v == null) return;
+      const dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = k; dd.textContent = v; dl.append(dt, dd);
+    });
+  });
+  $("bterror").hidden = !info.error; $("bterror").textContent = info.error || "";
+  const t = info.target || {};
+  $("bttarget").textContent = t.name || t.address
+    ? `The bridge is set to use ${t.name || t.address}. Change S4_NAME in docker-compose.yml to pick a different controller.`
+    : "No controller is set, so the bridge uses the strongest T8L light it hears. Set S4_NAME to pick one.";
+}
+function drawScan() {
+  if (!lastScan) return;
+  const rows = $("scanrows"); rows.innerHTML = "";
+  const list = lastScan.devices.filter((d) => !$("scannamed").checked || d.name);
+  list.forEach((d) => {
+    const tr = document.createElement("tr"); if (d.light) tr.className = "light";
+    cell(tr, d.name || "(no name)", d.name ? "" : "muted");
+    cell(tr, d.address, "addr");
+    cell(tr, signal(d.rssi_best));
+    cell(tr, d.connected ? "connected" : `${d.adverts}×`);
+    const notes = document.createElement("span");
+    if (d.target) notes.appendChild(tag("configured", "lamp"));
+    if (d.connected) notes.appendChild(tag("connected", "good"));
+    else if (d.light) notes.appendChild(tag("eufy light?", "lamp"));
+    cell(tr, notes);
+    rows.appendChild(tr);
+  });
+  $("scanwrap").hidden = false;
+  const hidden = lastScan.devices.length - list.length;
+  const lights = lastScan.devices.filter((d) => d.light).length;
+  $("scanstatus").textContent = `Heard ${lastScan.devices.length} device${lastScan.devices.length === 1 ? "" : "s"} in ${lastScan.seconds} s`
+    + (hidden ? `, ${hidden} without a name hidden` : "") + (lights ? "" : ". No eufy light among them.");
+}
+async function loadBluetooth() { const info = await act(() => api("GET", "/api/bluetooth")); if (info) showAdapters(info); }
+$("scannamed").onchange = drawScan;
+$("scanbtn").onclick = async () => {
+  const secs = +$("scansecs").value; let left = secs;
+  $("scanbtn").disabled = true; $("scanstatus").textContent = `Listening… ${left} s`;
+  const tick = setInterval(() => { left = Math.max(0, left - 1); $("scanstatus").textContent = left ? `Listening… ${left} s` : "Finishing…"; }, 1000);
+  try {
+    const out = await api("POST", "/api/scan", { seconds: secs });
+    lastScan = out; showAdapters(out); drawScan();
+  } catch (err) { $("scanstatus").textContent = ""; toast(err.message, true); }
+  finally { clearInterval(tick); $("scanbtn").disabled = false; }
+};
+
 // ------------------------------------------------------------------- tabs
 function showTab(name) {
   document.querySelectorAll("nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === name));
   document.querySelectorAll("main > section").forEach((s) => (s.hidden = s.id !== "tab-" + name));
   if (name === "schedules") loadSchedules();
+  if (name === "bluetooth") loadBluetooth();
 }
 document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 
