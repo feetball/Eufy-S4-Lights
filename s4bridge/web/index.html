@@ -123,6 +123,26 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
 .sig.weak i.on { background: var(--lamp); }
 .sig.bad i.on { background: var(--bad); }
 
+/* Help and tooltips */
+#helpbtn { border-color: var(--line); color: var(--paper); }
+.info { width: 1.15rem; height: 1.15rem; padding: 0; margin-left: .3rem; border-radius: 50%; font-size: .72rem; font-weight: 700; font-style: italic; font-family: Georgia, serif; line-height: 1; color: var(--muted); background: none; border: 1px solid var(--line); vertical-align: 1px; cursor: help; flex: none; }
+.info:hover, .info[aria-expanded="true"] { color: var(--lamp); border-color: var(--lamp); }
+#tip { position: fixed; z-index: 30; max-width: min(300px, calc(100vw - 16px)); background: var(--paper); color: #1b2230; font-size: .85rem; line-height: 1.35; padding: .45rem .65rem; border-radius: 8px; box-shadow: 0 6px 24px #0009; pointer-events: none; }
+dialog#help { width: min(760px, calc(100vw - 1.5rem)); max-height: min(88vh, 900px); padding: 0; background: var(--eave); color: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); }
+dialog#help[open] { display: flex; flex-direction: column; }
+dialog#help::backdrop { background: #0a0e16b8; }
+.helphead { display: flex; align-items: center; gap: 1rem; padding: .8rem 1rem .6rem; }
+.helphead h2 { margin: 0; flex: 1; }
+.helpnav { display: flex; gap: .35rem; padding: 0 1rem .7rem; overflow-x: auto; border-bottom: 1px solid var(--line); flex: none; }
+.helpnav button { border-radius: 999px; padding: .2rem .7rem; font-size: .88rem; white-space: nowrap; }
+.helpbody { overflow-y: auto; padding: .4rem 1rem 1.2rem; }
+.helpbody h3 { font-size: 1rem; margin: 1.1rem 0 .3rem; color: var(--lamp); scroll-margin-top: .5rem; }
+.helpbody p, .helpbody li { max-width: 68ch; }
+.helpbody ul, .helpbody ol { margin: .3rem 0 .6rem; padding-left: 1.3rem; }
+.helpbody li + li { margin-top: .25rem; }
+.helpbody b { font-weight: 600; }
+kbd { font: .8rem ui-monospace, Menlo, Consolas, monospace; background: var(--dusk); border: 1px solid var(--line); border-radius: 5px; padding: 0 .35rem; }
+
 #toast { position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); background: var(--paper); color: #1b2230; padding: .55rem .9rem; border-radius: 8px; max-width: min(92vw, 560px); box-shadow: 0 6px 24px #0008; display: none; }
 #toast.bad { background: var(--bad); color: #2a0d07; }
 #toast.show { display: block; }
@@ -132,6 +152,7 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
 <header>
   <h1>S4 Lights</h1>
   <div id="link"><span class="dot"></span><span id="linktext">Connecting to the lights…</span></div>
+  <button id="helpbtn" aria-haspopup="dialog">? Help</button>
   <div class="master">
     <button id="power" aria-pressed="false">Off</button>
     <label for="bright">Brightness</label>
@@ -167,7 +188,7 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
       <div class="field"><label for="warm">Warm white <span id="warmval">0</span></label><input id="warm" type="range" min="0" max="255" value="0"></div>
       <div class="field"><label for="cool">Cool white <span id="coolval">0</span></label><input id="cool" type="range" min="0" max="255" value="0"></div>
       <div class="field"><label>Colours</label><div id="swatches" class="named"></div></div>
-      <div class="field"><label>Recently used</label><div id="recent" class="swatches"></div></div>
+      <div class="field"><label id="recentlabel">Recently used</label><div id="recent" class="swatches"></div></div>
     </div>
     <div>
       <div class="panel">
@@ -181,7 +202,7 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
         </div>
         <p id="toolhelp" class="small muted">Drag across the lights to colour them.</p>
         <div class="row" id="selrow" role="group" aria-label="Selection" hidden>
-          <button id="seladd" aria-pressed="false" title="Keep what is selected and add to it. Same as holding Ctrl, Cmd or Shift; use this on a phone.">Add to selection</button>
+          <button id="seladd" aria-pressed="false">Add to selection</button>
           <button id="selall" class="quiet">Select all</button>
           <button id="selinv" class="quiet">Invert</button>
           <button id="selclear" class="quiet">Clear selection</button>
@@ -191,11 +212,11 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
           <button id="clear">Turn every light off</button>
         </div>
         <div class="field">
-          <label>Copy and paste lights</label>
+          <label id="cliplabel">Copy and paste lights</label>
           <div class="row">
-            <button id="copysel" title="Ctrl+C">Copy</button>
-            <button id="pastebtn" title="Ctrl+V">Paste</button>
-            <label class="small"><input type="checkbox" id="pasterepeat"> Repeat to the end</label>
+            <button id="copysel">Copy</button>
+            <button id="pastebtn">Paste</button>
+            <label class="small" id="repeatlabel"><input type="checkbox" id="pasterepeat"> Repeat to the end</label>
             <button id="cliptextbtn" class="quiet">Paste text…</button>
           </div>
           <p id="clipinfo" class="small muted">Use Select to pick lights, then Fill, Turn off or Copy. Nothing selected copies the whole strip.</p>
@@ -206,7 +227,7 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
           </div>
         </div>
         <div class="field">
-          <label>Repeating pattern: add colours, then lay them along the strip</label>
+          <label id="patlabel">Repeating pattern: add colours, then lay them along the strip</label>
           <div class="row">
             <div id="pattern" class="swatches"></div>
             <button id="patadd">Add current colour</button>
@@ -236,7 +257,7 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
         </div>
         <div class="row">
           <button id="send" class="primary">Send to lights</button>
-          <label><input id="live" type="checkbox" checked> Send as I paint</label>
+          <label id="livelabel"><input id="live" type="checkbox" checked> Send as I paint</label>
         </div>
         <div class="row">
           <input id="scenename" type="text" placeholder="Scene name" aria-label="Scene name" style="flex:1 1 160px">
@@ -278,7 +299,7 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
           <input id="sendtime" type="time" value="23:00">
           <input id="sendoff" type="number" value="0" min="-720" max="720" hidden aria-label="Minutes after (negative: before)"></div>
       </div>
-      <div class="field"><label>Days (none ticked means every day)</label><div id="sdays" class="days"></div></div>
+      <div class="field"><label id="dayslabel">Days (none ticked means every day)</label><div id="sdays" class="days"></div></div>
       <div class="split">
         <div class="field"><label for="sfrom">From (month-day)</label><input id="sfrom" type="text" placeholder="12-01" pattern="\d{1,2}-\d{1,2}"></div>
         <div class="field"><label for="sto">Until (month-day)</label><input id="sto" type="text" placeholder="01-06" pattern="\d{1,2}-\d{1,2}"></div>
@@ -296,7 +317,7 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
 <section id="tab-settings" hidden>
   <div class="bench">
     <form id="setform" class="panel">
-      <h2>Location for sunset and sunrise</h2>
+      <h2 id="loch2">Location for sunset and sunrise</h2>
       <div class="split">
         <div class="field"><label for="lat">Latitude</label><input id="lat" type="number" step="any" min="-90" max="90" placeholder="30.72"></div>
         <div class="field"><label for="lon">Longitude</label><input id="lon" type="number" step="any" min="-180" max="180" placeholder="-97.44"></div>
@@ -331,8 +352,8 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
         <button id="btpause">Disconnect</button>
       </div>
       <div class="row">
-        <button id="btforget" class="danger" title="Clears the host's cached record of the controller (like bluetoothctl remove)">Forget device</button>
-        <button id="btreset" class="danger" title="Power-cycles the host's Bluetooth adapter">Reset Bluetooth adapter</button>
+        <button id="btforget" class="danger">Forget device</button>
+        <button id="btreset" class="danger">Reset Bluetooth adapter</button>
       </div>
       <p class="small muted">Disconnect lets the eufy app use the controller; the bridge stays off it until you press Connect.
         If connecting keeps failing, try Forget device, then Reset Bluetooth adapter.</p>
@@ -354,7 +375,7 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
       <div class="scanbar">
         <div class="field"><label for="scansecs">Listen for</label>
           <select id="scansecs"><option value="10">10 seconds</option><option value="30" selected>30 seconds</option><option value="60">60 seconds</option></select></div>
-        <label class="row small"><input type="checkbox" id="scannamed"> Only devices with a name</label>
+        <label class="row small" id="namedlabel"><input type="checkbox" id="scannamed"> Only devices with a name</label>
         <button class="primary" id="scanbtn">Scan</button>
         <span id="scanstatus" class="small muted" role="status"></span>
       </div>
@@ -362,13 +383,102 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
   </div>
   <div class="tablewrap" id="scanwrap" hidden>
     <table class="seen">
-      <thead><tr><th>Pick</th><th>Name</th><th>Address</th><th>Signal</th><th title="Updates from BlueZ; repeats are dropped, so this is lower than the real advert rate">Updates</th><th>Notes</th></tr></thead>
+      <thead><tr><th>Pick</th><th>Name</th><th>Address</th><th>Signal</th><th id="thupdates">Updates</th><th>Notes</th></tr></thead>
       <tbody id="scanrows"></tbody>
     </table>
   </div>
 </section>
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="tip" role="tooltip" hidden></div>
+
+<dialog id="help" aria-labelledby="helptitle">
+  <div class="helphead"><h2 id="helptitle">How to use S4 Lights</h2><button id="helpclose" class="quiet">Close</button></div>
+  <div class="helpnav" id="helpnav"></div>
+  <div class="helpbody" id="helpbody">
+    <h3 id="help-start">Getting started</h3>
+    <p>This page talks to a small bridge program, and the bridge talks to the light controller over Bluetooth. The dot at the top is green when the bridge has the lights.</p>
+    <ol>
+      <li>Wait for the green dot. If it stays red, see <b>Bluetooth</b> below.</li>
+      <li>Press the <b>On / Off</b> button at the top and set the overall <b>Brightness</b>.</li>
+      <li>On the <b>Paint</b> tab, pick a colour and drag across the row of bulbs. The real lights follow a moment later.</li>
+      <li>When you like what you see, type a name and press <b>Save as scene</b>.</li>
+      <li>On <b>Schedules</b>, choose that scene and when it should come on.</li>
+    </ol>
+    <p class="small muted">Hover over a button to see what it does. The small <i>i</i> circles explain a setting; tap or click one. Press <kbd>?</kbd> to open this help.</p>
+
+    <h3 id="help-paint">Paint</h3>
+    <p>The row of bulbs at the top is your strip, in order. Light 1 is the one nearest the controller.</p>
+    <ul>
+      <li><b>Colour.</b> Use the colour box, a named colour, or one you used recently. <b>Warm white</b> and <b>Cool white</b> are separate LEDs in each light: use them for whites, alone or mixed with a colour. <b>Unlit</b> paints a light off.</li>
+      <li><b>Brush.</b> Drag across the bulbs to colour them.</li>
+      <li><b>Gradient.</b> Drag from one bulb to another. The first keeps its colour and blends into the current colour.</li>
+      <li><b>Pick up a colour.</b> Tap a bulb to make its colour the current one.</li>
+      <li><b>Select.</b> Drag to select a run of lights. Hold <kbd>Ctrl</kbd>, <kbd>Cmd</kbd> or <kbd>Shift</kbd>, or turn on <b>Add to selection</b>, to pick several groups. With lights selected, <b>Fill</b>, <b>Turn off</b>, <b>Copy</b> and <b>Paste</b> work on those lights only.</li>
+      <li><b>Copy and paste.</b> Copy the selection (or the whole strip), then Paste and tap the bulb where it should start. <b>Repeat to the end</b> tiles it along the rest of the strip. <b>Paste text…</b> shows the pattern as text, so you can send it to someone or paste one they sent you.</li>
+      <li><b>Repeating pattern.</b> Add a few colours, set how many lights each colour covers, then <b>Lay pattern</b>. Tap a colour in the pattern to remove it.</li>
+      <li><b>Motion.</b> Choose an effect and a speed to animate what you painted. <b>None</b> holds it still.</li>
+      <li><b>Send as I paint</b> sends each change straight away. Untick it to work quietly, then press <b>Send to lights</b>.</li>
+    </ul>
+
+    <h3 id="help-scenes">Scenes</h3>
+    <p>A scene is a saved look: the colours of every light plus the motion. Save one from the Paint tab.</p>
+    <ul>
+      <li><b>Show</b> puts the scene on the lights now.</li>
+      <li><b>Edit</b> loads it into the Paint tab. Save it again under the same or a new name; each save makes a new scene, so delete the old one if you no longer want it.</li>
+      <li><b>Export scenes</b> downloads all of them as one file for backup or sharing. <b>Import scenes</b> adds the scenes from such a file to the ones you have.</li>
+    </ul>
+
+    <h3 id="help-presets">Presets</h3>
+    <p>Ready-made animations captured from the older eufy E22 lights. They are untested on the S4, so some may be refused or look different. Press one to play it. To use it in a schedule, press the <b>Save as a scene</b> button that appears at the bottom after it plays.</p>
+
+    <h3 id="help-schedules">Schedules</h3>
+    <p>A schedule shows a saved scene at a set time and, if you like, turns the lights off later.</p>
+    <ul>
+      <li><b>Turn on at / Turn off at.</b> A clock time, or sunset or sunrise with minutes before (negative) or after. <b>Leave on</b> means the schedule never turns the lights off. An off time earlier than the on time means the next morning.</li>
+      <li><b>Days.</b> Tick the days it should run. None ticked means every day.</li>
+      <li><b>From / Until.</b> Limits the schedule to part of the year, written month-day: 12-01 to 01-06 runs from 1 December to 6 January, every year. Fill in both, or leave both blank for all year.</li>
+      <li><b>Brightness.</b> Leave blank to keep the scene's own brightness.</li>
+      <li><b>Pause</b> keeps a schedule but stops it running until you press Resume.</li>
+    </ul>
+    <p>Sunset and sunrise need your location under Settings. Schedules run on the bridge, so this page does not need to be open, but the bridge must be running and connected.</p>
+
+    <h3 id="help-settings">Settings</h3>
+    <ul>
+      <li><b>Location.</b> Latitude and longitude as decimal numbers, used only to work out sunset and sunrise. North and east are positive, south and west negative. Right-click a spot in a maps site to copy them.</li>
+      <li><b>Most colours sent at once.</b> The controller accepts a limited number of different colours in one layout. If you paint more, the closest ones are merged. Lower this number if layouts with many colours are rejected.</li>
+      <li><b>Check the lights now</b> asks the controller for its current state and refreshes the details shown.</li>
+    </ul>
+
+    <h3 id="help-bluetooth">Bluetooth</h3>
+    <p>The controller talks to one thing at a time. While the bridge is connected, the eufy phone app cannot connect, and the other way round.</p>
+    <ul>
+      <li><b>Disconnect</b> lets go of the controller so the eufy app can use it. The bridge stays off until you press <b>Connect</b>; schedules do not run in the meantime.</li>
+      <li><b>Reconnect now</b> tries straight away instead of waiting for the next automatic retry (every 30 seconds).</li>
+      <li><b>Find and pick your controller.</b> Press Scan, wait, then press <b>Use</b> beside your controller. Its name starts with T8L. Controllers announce themselves only every 15 to 20 seconds, so scan for 30 seconds or more.</li>
+      <li><b>Signal.</b> Green is fine, orange is marginal, red is too weak; move the bridge closer to the controller.</li>
+    </ul>
+
+    <h3 id="help-trouble">If something is wrong</h3>
+    <ul>
+      <li><b>Red dot, never connects.</b> Close the eufy app on every phone (it may be holding the controller). Then on the Bluetooth tab try Reconnect now, then Forget device, then Reset Bluetooth adapter.</li>
+      <li><b>“The bridge is not answering.”</b> The bridge program itself has stopped or this device has lost the network. Restart the bridge.</li>
+      <li><b>The lights do not match the page.</b> Check the power button at the top is On, and that Send as I paint is ticked, or press Send to lights.</li>
+      <li><b>Colours come out merged.</b> You have painted more colours than the controller takes at once; the count under the strip tells you.</li>
+      <li><b>A schedule did not run.</b> Check it is not paused, the day and date range include today, the bridge was connected, and your location is set if it uses sunset or sunrise.</li>
+    </ul>
+
+    <h3 id="help-keys">Keyboard shortcuts</h3>
+    <dl>
+      <dt><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Z</kbd></dt><dd>Undo the last paint change</dd>
+      <dt><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>C</kbd></dt><dd>Copy the selected lights, or the whole strip</dd>
+      <dt><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>V</kbd></dt><dd>Paste lights, or a pattern copied as text</dd>
+      <dt><kbd>Ctrl</kbd>/<kbd>Cmd</kbd>/<kbd>Shift</kbd> + drag</dt><dd>Add to the selection (Select tool)</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Clear the selection, cancel a paste, close a tooltip or this help</dd>
+      <dt><kbd>?</kbd></dt><dd>Open this help</dd>
+    </dl>
+  </div>
+</dialog>
 
 <script>
 "use strict";
@@ -1001,6 +1111,149 @@ $("scanbtn").onclick = async () => {
   } catch (err) { $("scanstatus").textContent = ""; toast(err.message, true); }
   finally { clearInterval(tick); $("scanbtn").disabled = false; }
 };
+
+// ------------------------------------------------------- help and tooltips
+// One tooltip element. Controls with data-tip show it on mouse hover and on
+// keyboard focus; the small "i" buttons also toggle it on tap, for phones.
+const TIPS = {
+  "#link": "Green: the bridge is connected to the light controller. Red: it is not; see the Bluetooth tab.",
+  "#helpbtn": "How to use this app (press ?)",
+  "#power": "Turn the whole strip on or off. Your painted colours are kept.",
+  "#bright": "Overall brightness of the whole strip, 1 to 100%.",
+  "#rgb": "Open the colour picker.",
+  "#chip": "The current colour, roughly as the lights will show it.",
+  "#offcolor": "Make the current colour “off”, so painting switches lights off.",
+  "[data-tool=brush]": "Drag across the lights to colour them.",
+  "[data-tool=gradient]": "Drag from one light to another to blend from its colour into the current colour.",
+  "[data-tool=pick]": "Tap a light to make its colour the current colour.",
+  "[data-tool=select]": "Drag to select lights, then Fill, Turn off, Copy or Paste just those.",
+  "#undo": "Undo the last paint change (Ctrl+Z). Up to 60 steps.",
+  "#seladd": "Keep what is selected and add to it. Same as holding Ctrl, Cmd or Shift; use this on a phone.",
+  "#selall": "Select every light.",
+  "#selinv": "Swap selected and unselected lights.",
+  "#selclear": "Select nothing (Esc).",
+  "#fill": "Paint the current colour on the selected lights, or on every light if none are selected.",
+  "#clear": "Switch off the selected lights, or every light if none are selected.",
+  "#copysel": "Copy the selected lights, or the whole strip if none are selected (Ctrl+C).",
+  "#pastebtn": "Paste the copied lights. Then tap the light where they should start (Ctrl+V).",
+  "#cliptextbtn": "Show the copied lights as text to share, or paste in a pattern someone sent you.",
+  "#patadd": "Add the current colour to the pattern (up to 12).",
+  "#patclear": "Remove every colour from the pattern.",
+  "#patapply": "Repeat the pattern along the whole strip, replacing what is there.",
+  "#send": "Send what is painted, with the chosen effect and speed, to the lights now.",
+  "#savescene": "Save what is painted, with its effect and speed, under the name on the left.",
+  "#export": "Download all your scenes as one file, for backup or sharing.",
+  "#importbtn": "Add the scenes from an exported file to the ones you have.",
+  "#refresh": "Ask the controller for its current state and refresh these details.",
+  "#btreconnect": "Try to connect straight away instead of waiting for the next automatic retry.",
+  "#btpause": "Disconnect lets the eufy app use the controller; the bridge stays off it until you press Connect.",
+  "#btforget": "Clears this computer's cached record of the controller (like bluetoothctl remove). The bridge finds it again.",
+  "#btreset": "Turns this computer's Bluetooth adapter off and on again. Other Bluetooth devices on it reconnect afterwards.",
+  "#scanbtn": "Listen for nearby Bluetooth devices and list them below.",
+  "#thupdates": "How many times the device was heard. Repeats are dropped, so this is lower than the real rate.",
+  "[data-tab=paint]": "Colour the lights by hand.",
+  "[data-tab=scenes]": "Your saved looks.",
+  "[data-tab=presets]": "Ready-made animations.",
+  "[data-tab=schedules]": "Turn scenes on and off automatically.",
+  "[data-tab=settings]": "Location, colour limit and controller details.",
+  "[data-tab=bluetooth]": "Connection to the controller, and picking which controller to use.",
+};
+// [where the "i" goes, what it explains, tooltip]. Labels that wrap a checkbox
+// get the button after them, so tapping it does not tick the box.
+const INFO = [
+  ["label[for=warm]", "Warm white", "Each light has its own warm-white LED. 0 is off, 255 is full. Use it alone for a cosy white, or mix it with a colour or cool white."],
+  ["label[for=cool]", "Cool white", "Each light has its own cool-white LED. 0 is off, 255 is full. Warm and cool together give the brightest white."],
+  ["#recentlabel", "Recently used", "The last ten colours you painted with. Tap one to use it again."],
+  ["#cliplabel", "Copy and paste", "Copy a run of lights and paste it elsewhere on the strip. Copies also go to your device's clipboard as text starting with s4lights:, which you can send to someone else."],
+  ["#repeatlabel", "Repeat to the end", "Paste the copied lights over and over from the light you tap to the end of the strip."],
+  ["#patlabel", "Repeating pattern", "Build a short list of colours, then lay it along the whole strip. Tap a colour in the list to remove it."],
+  ["label[for=run]", "Lights per colour", "How many lights in a row get each colour before the next colour starts."],
+  ["label[for=effect]", "Effect", "Animates the colours you painted. The lights run it themselves, so it keeps going when this page is closed."],
+  ["label[for=speed]", "Speed", "How fast the effect runs, from 1 to 10. It does nothing when the effect is None."],
+  ["#livelabel", "Send as I paint", "Ticked: every change goes to the lights about half a second after you stop. Unticked: nothing is sent until you press Send to lights."],
+  ["label[for=sscene]", "Scene to show", "The saved scene this schedule puts on the lights. Save one from the Paint tab first."],
+  ["label[for=sstart]", "Turn on at", "A set clock time, or sunset or sunrise. For sunset and sunrise, the number is minutes after it; use a negative number for before."],
+  ["label[for=send_]", "Turn off at", "When the lights go off again. An off time earlier than the on time means the next day. Leave on never turns them off."],
+  ["#dayslabel", "Days", "Tick the days the schedule may start on. Leave all unticked for every day."],
+  ["label[for=sfrom]", "From", "First day of the year this schedule runs, as month-day, like 12-01 for 1 December. Leave From and Until both blank for all year."],
+  ["label[for=sto]", "Until", "Last day it runs, as month-day. It may be earlier in the year than From: 12-01 until 01-06 runs across New Year."],
+  ["label[for=sbright]", "Brightness", "Brightness, 1 to 100%, to set when this schedule turns the lights on. Blank keeps the scene's own."],
+  ["#loch2", "Location", "Used only to work out sunset and sunrise for schedules. It stays on the bridge."],
+  ["label[for=lat]", "Latitude", "Decimal degrees, -90 to 90. North of the equator is positive, south is negative."],
+  ["label[for=lon]", "Longitude", "Decimal degrees, -180 to 180. East of Greenwich is positive, west (the Americas) is negative."],
+  ["label[for=pal]", "Most colours sent at once", "The controller takes a limited number of different colours in one layout. Paint more and the closest are merged to fit. Lower this if the lights reject busy layouts."],
+  ["label[for=targetinput]", "Controller to use", "The Bluetooth name (starts with T8L) or address of your controller. Easier: scan below and press Use."],
+  ["label[for=scansecs]", "Listen for", "How long to listen. Controllers announce themselves only every 15 to 20 seconds, so short scans can miss them."],
+  ["#namedlabel", "Only devices with a name", "Hide devices that did not give a name. Light controllers always have one."],
+];
+for (const [q, text] of Object.entries(TIPS)) document.querySelectorAll(q).forEach((el) => (el.dataset.tip = text));
+INFO.forEach(([q, what, text]) => {
+  const host = document.querySelector(q); if (!host) return;
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "info"; b.textContent = "i"; b.dataset.tip = text;
+  b.setAttribute("aria-label", `About ${what}`); b.setAttribute("aria-expanded", "false");
+  if (host.querySelector("input")) host.after(b); else host.appendChild(b);
+});
+let tipFor = null, tipTimer = null, tipPinned = false;
+function showTip(el, pinned) {
+  clearTimeout(tipTimer); hideTip();
+  const tip = $("tip"); tip.textContent = el.dataset.tip; tip.hidden = false;
+  // Inside the open help dialog only the dialog's top layer is visible.
+  (el.closest("dialog") || document.body).appendChild(tip);
+  const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+  const left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2));
+  const top = r.top - h - 8 >= 8 ? r.top - h - 8 : Math.min(innerHeight - h - 8, r.bottom + 8);
+  tip.style.left = left + "px"; tip.style.top = top + "px";
+  tipFor = el; tipPinned = !!pinned; el.setAttribute("aria-describedby", "tip");
+  if (el.classList.contains("info")) el.setAttribute("aria-expanded", "true");
+}
+function hideTip() {
+  clearTimeout(tipTimer);
+  if (!tipFor) return;
+  tipFor.removeAttribute("aria-describedby");
+  if (tipFor.classList.contains("info")) tipFor.setAttribute("aria-expanded", "false");
+  tipFor = null; tipPinned = false; $("tip").hidden = true;
+}
+const tipTarget = (ev) => (ev.target instanceof Element ? ev.target.closest("[data-tip]") : null);
+document.addEventListener("pointerover", (ev) => {
+  if (ev.pointerType !== "mouse") return;
+  const el = tipTarget(ev);
+  if (el === tipFor) return;
+  if (tipPinned) return;
+  hideTip();
+  if (el) tipTimer = setTimeout(() => showTip(el), el.classList.contains("info") ? 120 : 500);
+});
+document.addEventListener("pointerout", (ev) => {
+  if (ev.pointerType !== "mouse" || tipPinned) return;
+  const el = tipTarget(ev);
+  if (el && !el.contains(ev.relatedTarget)) hideTip();
+});
+document.addEventListener("focusin", (ev) => { const el = tipTarget(ev); if (el && el.matches(":focus-visible") && !tipPinned) showTip(el); });
+document.addEventListener("focusout", () => { if (!tipPinned) hideTip(); });
+document.addEventListener("click", (ev) => {
+  const el = tipTarget(ev);
+  if (el && el.classList.contains("info")) { ev.preventDefault(); if (tipFor === el && tipPinned) hideTip(); else showTip(el, true); return; }
+  hideTip();  // any other click: the control is being used, get out of the way
+});
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") hideTip(); });
+addEventListener("scroll", hideTip, true); addEventListener("resize", hideTip);
+
+const HELP_TOPICS = [["start", "Getting started"], ["paint", "Paint"], ["scenes", "Scenes"], ["presets", "Presets"],
+  ["schedules", "Schedules"], ["settings", "Settings"], ["bluetooth", "Bluetooth"], ["trouble", "If something is wrong"], ["keys", "Shortcuts"]];
+HELP_TOPICS.forEach(([id, label]) => $("helpnav").appendChild(btn(label, () => $("help-" + id).scrollIntoView({ behavior: "smooth", block: "start" }))));
+function openHelp(topic) {
+  hideTip();
+  if (!$("help").open) $("help").showModal();
+  const target = topic && $("help-" + topic);
+  if (target) target.scrollIntoView({ block: "start" }); else $("helpbody").scrollTop = 0;
+}
+// Help opens at the part about the tab you are on.
+$("helpbtn").onclick = () => openHelp(document.querySelector("nav [aria-selected=true]").dataset.tab);
+$("helpclose").onclick = () => $("help").close();
+$("help").addEventListener("click", (ev) => { if (ev.target === $("help")) $("help").close(); });  // click on the backdrop
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "?" && !ev.ctrlKey && !ev.metaKey && !typing(ev.target)) { ev.preventDefault(); openHelp(); }
+});
 
 // ------------------------------------------------------------------- tabs
 function showTab(name) {
