@@ -9,7 +9,7 @@ services:
     network_mode: host
     environment:
       # Bluetooth name of your controller. Remove to use the strongest T8L light in range.
-      S4_NAME: T8C00_D82F
+      S4_NAME: T8L04_E318
       # Your time zone, so schedules fire at local time.
       TZ: America/Chicago
       # S4_PORT: "8734"
