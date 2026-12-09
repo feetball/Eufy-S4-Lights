@@ -196,6 +196,7 @@ class BleLight(BaseLight):
         self.waiters: dict[int, asyncio.Future] = {}
         self.fragments: dict[tuple[int, int], dict[int, bytes]] = {}
         self.poller: asyncio.Task | None = None
+        self.connected_at = 0.0
 
     # ---------------------------------------------------------- lifecycle
     async def start(self) -> None:
@@ -402,6 +403,7 @@ class BleLight(BaseLight):
             if marker < 0 or len(reply) < marker + 18:
                 raise LightError("The light did not hand out a session key.")
             self.session_key = reply[marker + 2 : marker + 18]
+            self.connected_at = time.monotonic()
             self.state["connected"] = True
             self.state["last_error"] = None
             log.info("connected to %s (%s)", self.state["name"], self.state["serial"])
@@ -417,6 +419,9 @@ class BleLight(BaseLight):
             ) from exc
 
     def _on_disconnect(self, _client) -> None:
+        if self.state["connected"]:  # still marked connected: we did not ask for this
+            log.warning("Bluetooth link to %s dropped after %.0f s",
+                        self.state.get("name"), time.monotonic() - self.connected_at)
         self.session_key = None
         self.state["connected"] = False
 

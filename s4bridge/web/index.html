@@ -180,6 +180,12 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
           <button id="undo" class="quiet">Undo</button>
         </div>
         <p id="toolhelp" class="small muted">Drag across the lights to colour them.</p>
+        <div class="row" id="selrow" role="group" aria-label="Selection" hidden>
+          <button id="seladd" aria-pressed="false" title="Keep what is selected and add to it. Same as holding Ctrl, Cmd or Shift; use this on a phone.">Add to selection</button>
+          <button id="selall" class="quiet">Select all</button>
+          <button id="selinv" class="quiet">Invert</button>
+          <button id="selclear" class="quiet">Clear selection</button>
+        </div>
         <div class="row">
           <button id="fill">Fill every light</button>
           <button id="clear">Turn every light off</button>
@@ -192,7 +198,7 @@ table.seen td.addr { font-family: ui-monospace, "SF Mono", Menlo, Consolas, mono
             <label class="small"><input type="checkbox" id="pasterepeat"> Repeat to the end</label>
             <button id="cliptextbtn" class="quiet">Paste text…</button>
           </div>
-          <p id="clipinfo" class="small muted">Use Select to drag over some lights, then Copy. Nothing selected copies the whole strip.</p>
+          <p id="clipinfo" class="small muted">Use Select to pick lights, then Fill, Turn off or Copy. Nothing selected copies the whole strip.</p>
           <div id="cliptextbox" class="field" hidden>
             <label for="cliptextarea">Pattern as text: copy it from here, or paste one in</label>
             <textarea id="cliptextarea" spellcheck="false"></textarea>
@@ -370,7 +376,7 @@ const $ = (id) => document.getElementById(id);
 const OFF = [0, 0, 0, 0, 0];
 let N = 144, lights = [], scenes = [], state = {}, settings = {};
 let color = [255, 59, 31, 0, 0], tool = "brush", pattern = [], recent = [];
-let sel = null, selStart = null, clip = null, pasteArmed = false;
+let sel = new Set(), selStart = null, selBase = null, selStartWasOn = false, addMode = false, clip = null, pasteArmed = false;
 let undoStack = [], dragging = false, gradStart = null, gradBase = null, sendTimer = null, editingSchedule = null;
 
 // ---------------------------------------------------------------- helpers
@@ -413,7 +419,7 @@ function drawStrip() {
   const bulbs = $("strip").children;
   for (let i = 0; i < N; i++) {
     const c = lights[i] || OFF, b = bulbs[i];
-    b.classList.toggle("sel", !!sel && i >= sel.lo && i <= sel.hi);
+    b.classList.toggle("sel", sel.has(i));
     if (isOff(c)) { b.className = b.className.replace(" lit", ""); b.style.background = ""; b.style.boxShadow = ""; }
     else { if (!b.classList.contains("lit")) b.classList.add("lit"); const k = css(c); b.style.background = k; b.style.boxShadow = `0 0 9px 1px ${k}`; }
   }
@@ -434,7 +440,15 @@ function bulbAt(ev) {
 function lerp(a, b, t) { return a.map((v, i) => Math.round(v + (b[i] - v) * t)); }
 function stroke(i) {
   if (i === null) return;
-  if (tool === "select") { sel = { lo: Math.min(selStart, i), hi: Math.max(selStart, i) }; drawStrip(); showClipInfo(); return; }
+  if (tool === "select") {
+    // A plain drag selects one range. An additive drag (Ctrl/Cmd/Shift held, or
+    // "Add to selection" on) keeps what was selected and adds the new range;
+    // an additive click on a light that was already selected unselects it.
+    const lo = Math.min(selStart, i), hi = Math.max(selStart, i), next = new Set(selBase || []);
+    if (selBase && lo === hi && selStartWasOn) next.delete(lo);
+    else for (let k = lo; k <= hi; k++) next.add(k);
+    sel = next; selChanged(); return;
+  }
   if (tool === "brush") { if (!same(lights[i], color)) { lights[i] = color.slice(); drawStrip(); } }
   else if (tool === "gradient" && gradStart !== null) {
     const next = gradBase.map((c) => c.slice()), from = gradBase[gradStart], lo = Math.min(gradStart, i), hi = Math.max(gradStart, i);
@@ -447,7 +461,11 @@ $("strip").addEventListener("pointerdown", (ev) => {
   ev.preventDefault();
   if (tool === "pick") { setColor(lights[i].slice()); setTool("brush"); return; }
   if (pasteArmed) { pasteAt(i); return; }
-  if (tool === "select") { selStart = i; dragging = true; $("strip").setPointerCapture(ev.pointerId); stroke(i); return; }
+  if (tool === "select") {
+    const additive = addMode || ev.ctrlKey || ev.metaKey || ev.shiftKey;
+    selStart = i; selBase = additive ? new Set(sel) : null; selStartWasOn = sel.has(i);
+    dragging = true; $("strip").setPointerCapture(ev.pointerId); stroke(i); return;
+  }
   undoStack.push(lights.map((c) => c.slice()));
   dragging = true; $("strip").setPointerCapture(ev.pointerId);
   if (tool === "gradient") { gradStart = i; gradBase = lights.map((c) => c.slice()); }
@@ -456,7 +474,7 @@ $("strip").addEventListener("pointerdown", (ev) => {
 $("strip").addEventListener("pointermove", (ev) => { if (dragging) stroke(bulbAt(ev)); });
 function endStroke() {
   if (!dragging) return; dragging = false; gradStart = null;
-  if (tool === "select") { selStart = null; return; }
+  if (tool === "select") { selStart = null; selBase = null; return; }
   remember(color); queueSend();
 }
 $("strip").addEventListener("pointerup", endStroke);
@@ -522,19 +540,41 @@ const HELP = {
   brush: "Drag across the lights to colour them.",
   gradient: "Drag from one light to another. The first keeps its colour and blends into the current colour.",
   pick: "Tap a light to copy its colour.",
-  select: "Drag across lights to select them, then Copy. Press Esc to clear the selection.",
+  select: "Drag across lights to select them. To pick more than one group, hold Ctrl, Cmd or Shift while dragging, or turn on Add to selection; do that on a selected light to unselect it. Then Fill, Turn off or Copy. Esc clears.",
 };
+// The selection is a set of light numbers (0-based), so it can be several groups.
+const selList = () => [...sel].sort((a, b) => a - b);
+function describeSel() {  // "lights 3–10, 14, 20–22 (13)"
+  const runs = [];
+  for (const i of selList()) { const last = runs[runs.length - 1]; if (last && i === last[1] + 1) last[1] = i; else runs.push([i, i]); }
+  const shown = runs.slice(0, 6).map(([a, b]) => (a === b ? `${a + 1}` : `${a + 1}–${b + 1}`)).join(", ");
+  return `${sel.size === 1 ? "light" : "lights"} ${shown}${runs.length > 6 ? ", …" : ""} (${sel.size})`;
+}
+const selColors = () => (sel.size ? selList().map((i) => lights[i]) : lights).map((c) => c.slice());
+function selChanged() {
+  drawStrip();
+  $("fill").textContent = sel.size ? `Fill ${sel.size} selected` : "Fill every light";
+  $("clear").textContent = sel.size ? `Turn ${sel.size} selected off` : "Turn every light off";
+  showClipInfo();
+}
 function setTool(t) {
   tool = t; armPaste(false);
-  if (t !== "select" && sel) { sel = null; drawStrip(); showClipInfo(); }
+  if (t !== "select" && sel.size) { sel = new Set(); selChanged(); }
+  $("selrow").hidden = t !== "select";
   document.querySelectorAll("[data-tool]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tool === t));
   $("toolhelp").textContent = HELP[t];
 }
+$("seladd").onclick = () => { addMode = !addMode; $("seladd").setAttribute("aria-pressed", addMode); };
+$("selall").onclick = () => { sel = new Set(Array.from({ length: N }, (_, i) => i)); selChanged(); };
+$("selinv").onclick = () => { sel = new Set(Array.from({ length: N }, (_, i) => i).filter((i) => !sel.has(i))); selChanged(); };
+$("selclear").onclick = () => { sel = new Set(); selChanged(); };
 document.querySelectorAll("[data-tool]").forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
 $("undo").onclick = () => { if (undoStack.length) { lights = undoStack.pop(); drawStrip(); queueSend(); } };
 document.addEventListener("keydown", (ev) => { if ((ev.ctrlKey || ev.metaKey) && ev.key === "z" && !/INPUT|SELECT|TEXTAREA/.test(ev.target.tagName)) { ev.preventDefault(); $("undo").click(); } });
-$("fill").onclick = () => { setLights(Array.from({ length: N }, () => color.slice())); remember(color); queueSend(); };
-$("clear").onclick = () => { setLights(Array.from({ length: N }, () => OFF.slice())); queueSend(); };
+// With lights selected, Fill and Turn off act on those lights only.
+const paintSelected = (c) => setLights(Array.from({ length: N }, (_, i) => (!sel.size || sel.has(i) ? c : lights[i] || OFF).slice()));
+$("fill").onclick = () => { paintSelected(color); remember(color); queueSend(); };
+$("clear").onclick = () => { paintSelected(OFF); queueSend(); };
 function drawPattern() { swatchButtons($("pattern"), pattern, (_c, idx) => { pattern.splice(idx, 1); drawPattern(); }); }
 $("patadd").onclick = () => { if (pattern.length < 12) { pattern.push(color.slice()); drawPattern(); } };
 $("patclear").onclick = () => { pattern = []; drawPattern(); };
@@ -569,10 +609,10 @@ function textToClip(text) {
 }
 function showClipInfo() {
   const parts = [];
-  if (sel) parts.push(`Selected lights ${sel.lo + 1}–${sel.hi + 1} (${sel.hi - sel.lo + 1}).`);
+  if (sel.size) parts.push(`Selected ${describeSel()}.`);
   if (clip) parts.push(`Copied ${clip.length} light${clip.length === 1 ? "" : "s"}.`);
   if (pasteArmed) parts.push("Tap the light where the paste should start.");
-  $("clipinfo").textContent = parts.join(" ") || "Use Select to drag over some lights, then Copy. Nothing selected copies the whole strip.";
+  $("clipinfo").textContent = parts.join(" ") || "Use Select to pick lights, then Fill, Turn off or Copy. Nothing selected copies the whole strip.";
 }
 function armPaste(on) {
   pasteArmed = on && !!clip;
@@ -581,7 +621,7 @@ function armPaste(on) {
   showClipInfo();
 }
 function copyLights() {
-  clip = (sel ? lights.slice(sel.lo, sel.hi + 1) : lights).map((c) => c.slice());
+  clip = selColors();  // several groups copy as one run, in strip order
   const text = clipToText(clip);
   // Over plain http the async clipboard API is blocked; a copy command fired
   // from a click still works and lands in our copy handler below.
@@ -604,13 +644,13 @@ function pasteAt(i) {
 }
 function takeClip(list, source) {
   clip = list; showClipInfo();
-  if (sel) pasteAt(sel.lo);  // a selection marks where to paste
+  if (sel.size) pasteAt(selList()[0]);  // a selection marks where to paste: its first light
   else { armPaste(true); toast(`${source}: ${clip.length} light${clip.length === 1 ? "" : "s"}. Tap where it should start.`); }
 }
 $("copysel").onclick = copyLights;
 $("pastebtn").onclick = () => {
   if (!clip) return toast("Copy some lights first, or use Paste text… for a pattern someone sent you.", true);
-  if (sel) pasteAt(sel.lo); else armPaste(!pasteArmed);
+  if (sel.size) pasteAt(selList()[0]); else armPaste(!pasteArmed);
 };
 $("cliptextbtn").onclick = () => { $("cliptextbox").hidden = false; $("cliptextarea").value = clip ? clipToText(clip) : ""; $("cliptextarea").focus(); $("cliptextarea").select(); };
 $("cliptextclose").onclick = () => { $("cliptextbox").hidden = true; };
@@ -626,7 +666,7 @@ document.addEventListener("copy", (ev) => {
   if (typing(ev.target) || !onPaintTab() || String(getSelection())) return;
   ev.preventDefault();
   copyLights.pending = null;
-  clip = (sel ? lights.slice(sel.lo, sel.hi + 1) : lights).map((c) => c.slice());
+  clip = selColors();
   ev.clipboardData.setData("text/plain", clipToText(clip));
   showClipInfo(); toast(`Copied ${clip.length} light${clip.length === 1 ? "" : "s"}`);
 });
@@ -637,7 +677,7 @@ document.addEventListener("paste", (ev) => {
   ev.preventDefault(); takeClip(list, "Pasted pattern");
 });
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && (sel || pasteArmed)) { sel = null; armPaste(false); drawStrip(); showClipInfo(); }
+  if (ev.key === "Escape" && (sel.size || pasteArmed)) { sel = new Set(); armPaste(false); selChanged(); }
 });
 
 // ------------------------------------------------------------------- send
