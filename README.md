@@ -149,11 +149,19 @@ POST /api/brightness       {"value": 60}
 POST /api/paint            {"lights": [[r,g,b,warm,cool], …], "effect": "static", "speed": 5}
 GET  /api/scenes           POST /api/scenes        POST /api/scenes/<id>/apply
 GET  /api/presets          POST /api/presets/apply {"name": "Holiday:Halloween"}
+GET  /api/wled             POST /api/wled/render   {"effect": "rainbow", "colors": […], "palette": "party", "size": 50, "seed": 1}
 GET  /api/schedules        POST /api/schedules
 ```
 
 `lights[0]` is the light nearest the controller. Effects: `static`, `chase`,
 `chase_reverse`, `swap`, `fade`, `flash`, `breathe`.
+
+`/api/wled` lists effects named after WLED's, and `/api/wled/render` lays one
+out for this strip and returns `{"lights", "effect", "speed"}` to pass to
+`/api/paint`. WLED redraws every LED many times a second; the S4 takes one
+layout of at most 50 colours and animates it itself, so each effect is a
+layout plus the closest built-in motion (see `s4bridge/wled.py`). Effects with
+no fixed pattern, such as fire and fireworks, are left out.
 
 ## Tests
 

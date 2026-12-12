@@ -170,6 +170,7 @@ kbd { font: .8rem ui-monospace, Menlo, Consolas, monospace; background: var(--du
 
 <nav role="tablist">
   <button role="tab" data-tab="paint" aria-selected="true">Paint</button>
+  <button role="tab" data-tab="effects" aria-selected="false">Effects</button>
   <button role="tab" data-tab="scenes" aria-selected="false">Scenes</button>
   <button role="tab" data-tab="presets" aria-selected="false">Presets</button>
   <button role="tab" data-tab="schedules" aria-selected="false">Schedules</button>
@@ -267,6 +268,47 @@ kbd { font: .8rem ui-monospace, Menlo, Consolas, monospace; background: var(--du
         </div>
       </div>
     </div>
+  </div>
+</section>
+
+<section id="tab-effects" hidden>
+  <p class="muted">Effects named after the ones in WLED. Each lays colours along the strip and sets one of the controller's own motions to animate them, so it keeps running with this page closed and can be saved as a scene for a schedule.</p>
+  <div class="bench">
+    <div class="panel">
+      <h2 id="fxtitle">Pick an effect</h2>
+      <p id="fxabout" class="small muted">Choose one from the list. It goes on the lights straight away.</p>
+      <div id="fxcontrols" hidden>
+        <div class="field" id="fxcolorsfield">
+          <label id="fxcolorslabel">Colours</label>
+          <div class="row">
+            <input type="color" id="fxc1" value="#ff0000" aria-label="Colour 1">
+            <input type="color" id="fxc2" value="#000000" aria-label="Colour 2">
+            <input type="color" id="fxc3" value="#0000ff" aria-label="Colour 3">
+            <button type="button" id="fxusepaint" class="quiet">Use Paint colour as 1</button>
+          </div>
+          <span class="small muted">Black means unlit.</span>
+        </div>
+        <div class="field" id="fxpalfield">
+          <label for="fxpal">Palette</label>
+          <select id="fxpal"></select>
+          <div id="fxpalbar" class="mini"></div>
+        </div>
+        <div class="field" id="fxsizefield"><label for="fxsize"><span id="fxsizelabel">Size</span></label><input id="fxsize" type="range" min="1" max="100" value="50"></div>
+        <div class="split">
+          <div class="field"><label for="fxmotion">Motion</label><select id="fxmotion"></select></div>
+          <div class="field"><label for="fxspeed">Speed <span id="fxspeedval">5</span></label><input id="fxspeed" type="range" min="1" max="10" value="5"></div>
+        </div>
+        <div class="row">
+          <button type="button" id="fxshuffle">Shuffle</button>
+          <button type="button" id="fxedit" class="quiet">Edit in Paint</button>
+        </div>
+        <div class="row">
+          <input id="fxscenename" type="text" placeholder="Scene name" aria-label="Scene name" style="flex:1 1 160px">
+          <button type="button" id="fxsave">Save as scene</button>
+        </div>
+      </div>
+    </div>
+    <div id="fxlist"><p class="muted">Loading effects…</p></div>
   </div>
 </section>
 
@@ -403,7 +445,7 @@ kbd { font: .8rem ui-monospace, Menlo, Consolas, monospace; background: var(--du
     <ol>
       <li>Wait for the green dot. If it stays red, see <b>Bluetooth</b> below.</li>
       <li>Press the <b>On / Off</b> button at the top and set the overall <b>Brightness</b>.</li>
-      <li>On the <b>Paint</b> tab, pick a colour and drag across the row of bulbs. The real lights follow a moment later.</li>
+      <li>On the <b>Paint</b> tab, pick a colour and drag across the row of bulbs. The real lights follow a moment later. Or press something on the <b>Effects</b> tab.</li>
       <li>When you like what you see, type a name and press <b>Save as scene</b>.</li>
       <li>On <b>Schedules</b>, choose that scene and when it should come on.</li>
     </ol>
@@ -421,6 +463,18 @@ kbd { font: .8rem ui-monospace, Menlo, Consolas, monospace; background: var(--du
       <li><b>Repeating pattern.</b> Add a few colours, set how many lights each colour covers, then <b>Lay pattern</b>. Tap a colour in the pattern to remove it.</li>
       <li><b>Motion.</b> Choose an effect and a speed to animate what you painted. <b>None</b> holds it still.</li>
       <li><b>Send as I paint</b> sends each change straight away. Untick it to work quietly, then press <b>Send to lights</b>.</li>
+    </ul>
+
+    <h3 id="help-effects">Effects</h3>
+    <p>Ready-made looks named after the effects in WLED. Press one and it goes on the lights.</p>
+    <ul>
+      <li><b>How they work.</b> The controller cannot be redrawn many times a second the way WLED does. Each effect instead lays colours along the strip and picks one of the controller's six motions (chase, swap, fade, flash, breathe or none) to animate them. Some are close to the WLED original, some are only in its spirit.</li>
+      <li><b>Colours.</b> Effects use one, two or three colours; black means unlit. <b>Use Paint colour as 1</b> takes the current colour from the Paint tab, which is the way to get warm or cool white.</li>
+      <li><b>Palette.</b> Some effects take a set of colours instead. <b>My three colours</b> uses the colours above.</li>
+      <li><b>The slider</b> changes what the effect says it does: run length, how many, wave length and so on.</li>
+      <li><b>Motion and Speed</b> start at what suits the effect. Change them to try another movement.</li>
+      <li><b>Shuffle</b> rearranges effects that have a random part, like Twinkle.</li>
+      <li><b>Save as scene</b> keeps the result so a schedule can use it. <b>Edit in Paint</b> opens it on the Paint tab to touch up by hand.</li>
     </ul>
 
     <h3 id="help-scenes">Scenes</h3>
@@ -888,6 +942,86 @@ $("importfile").onchange = async (ev) => {
   ev.target.value = ""; loadScenes();
 };
 
+// ---------------------------------------------------------------- effects
+// WLED-style effects. The bridge lays each one out (/api/wled/render); the
+// page then paints it like any other layout, with the motion the effect uses.
+let fxList = null, fxPalettes = [], fxPicked = null, fxSeed = 1, fxTimer = null;
+const fxColors = [[255, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 255, 0, 0]];
+const FXC = ["fxc1", "fxc2", "fxc3"];
+async function loadEffects() {
+  let cat;
+  try { cat = await api("GET", "/api/wled"); }
+  catch { $("fxlist").innerHTML = '<p class="cannot">The bridge that is running does not have effects yet. Restart the bridge service, then reload this page.</p>'; return; }
+  fxList = cat.effects; fxPalettes = cat.palettes;
+  $("fxpal").innerHTML = ""; fxPalettes.forEach((pal) => $("fxpal").add(new Option(pal.name, pal.id)));
+  $("fxmotion").innerHTML = $("effect").innerHTML;
+  const host = $("fxlist"), groups = {}; host.innerHTML = "";
+  fxList.forEach((e) => (groups[e.group] ||= []).push(e));
+  Object.keys(groups).forEach((g, gi) => {
+    const h = document.createElement("h2"); h.textContent = g; if (gi) h.style.marginTop = "1rem";
+    const grid = document.createElement("div"); grid.className = "presets";
+    groups[g].forEach((e) => {
+      const b = btn(e.name, () => pickEffect(e));
+      b.dataset.fx = e.id; b.dataset.tip = e.about; b.setAttribute("aria-pressed", "false");
+      grid.appendChild(b);
+    });
+    host.append(h, grid);
+  });
+  drawFxPalette();
+}
+function drawFxPalette() {
+  const pal = fxPalettes.find((x) => x.id === $("fxpal").value), bar = $("fxpalbar"); bar.innerHTML = "";
+  const stops = pal && pal.stops.length ? pal.stops : fxColors.filter((c) => !isOff(c));
+  stops.forEach((c) => { const i = document.createElement("i"); i.style.background = c.length === 5 ? css(c) : `rgb(${c[0]},${c[1]},${c[2]})`; bar.appendChild(i); });
+}
+function pickEffect(e) {
+  fxPicked = e; fxSeed = 1;
+  document.querySelectorAll("[data-fx]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.fx === e.id));
+  $("fxtitle").textContent = e.name; $("fxabout").textContent = e.about;
+  $("fxcontrols").hidden = false;
+  $("fxcolorsfield").hidden = e.colors === 0;
+  FXC.forEach((id, i) => ($(id).hidden = i >= e.colors));
+  $("fxusepaint").hidden = e.colors === 0;
+  $("fxpalfield").hidden = !e.palette;
+  $("fxsizefield").hidden = !e.size_label; $("fxsizelabel").textContent = e.size_label || "";
+  $("fxshuffle").hidden = !e.random;
+  $("fxsize").value = e.size; $("fxmotion").value = e.motion; $("fxspeed").value = e.speed; $("fxspeedval").textContent = e.speed;
+  $("fxscenename").placeholder = `Scene name (${e.name})`;
+  renderEffect();
+}
+function fxMotionToPaint() {  // the Paint tab's Motion controls are what gets sent
+  $("effect").value = $("fxmotion").value; $("speed").value = $("fxspeed").value; $("speedval").textContent = $("fxspeed").value;
+}
+function fxSendSoon() { clearTimeout(sendTimer); sendTimer = setTimeout(sendNow, 450); }
+async function renderEffect() {
+  if (!fxPicked) return;
+  const asked = fxPicked;
+  const out = await act(() => api("POST", "/api/wled/render", {
+    effect: asked.id, colors: fxColors, palette: asked.palette ? $("fxpal").value : "", size: +$("fxsize").value, seed: fxSeed }));
+  if (!out || fxPicked !== asked) return;  // another effect was picked while this one was on its way
+  setLights(out.lights); fxMotionToPaint(); fxSendSoon();
+}
+function fxQueue() { clearTimeout(fxTimer); fxTimer = setTimeout(renderEffect, 250); }
+FXC.forEach((id, i) => ($(id).oninput = () => {
+  const h = $(id).value;
+  fxColors[i] = [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16), 0, 0];
+  drawFxPalette(); fxQueue();
+}));
+$("fxusepaint").onclick = () => { fxColors[0] = color.slice(); $("fxc1").value = hex(color); drawFxPalette(); fxQueue(); };
+$("fxpal").onchange = () => { drawFxPalette(); fxQueue(); };
+$("fxsize").oninput = fxQueue;
+$("fxmotion").onchange = () => { if (fxPicked) { fxMotionToPaint(); fxSendSoon(); } };
+$("fxspeed").oninput = () => { $("fxspeedval").textContent = $("fxspeed").value; };
+$("fxspeed").onchange = () => { if (fxPicked) { fxMotionToPaint(); fxSendSoon(); } };
+$("fxshuffle").onclick = () => { fxSeed++; renderEffect(); };
+$("fxedit").onclick = () => showTab("paint");
+$("fxsave").onclick = async () => {
+  if (!fxPicked) return;
+  const name = $("fxscenename").value.trim() || fxPicked.name;
+  const saved = await act(() => api("POST", "/api/scenes", { ...payload(), name, kind: "paint" }), `Saved “${name}”`);
+  if (saved) { $("fxscenename").value = ""; loadScenes(); }
+};
+
 // ---------------------------------------------------------------- presets
 async function loadPresets() {
   const names = (await act(() => api("GET", "/api/presets"))) || [];
@@ -1167,6 +1301,11 @@ const TIPS = {
   "#scanbtn": "Listen for nearby Bluetooth devices and list them below.",
   "#thupdates": "How many times the device was heard. Repeats are dropped, so this is lower than the real rate.",
   "[data-tab=paint]": "Colour the lights by hand.",
+  "[data-tab=effects]": "Ready-made animated looks, named after WLED's effects.",
+  "#fxusepaint": "Set colour 1 to the current colour on the Paint tab, including warm and cool white.",
+  "#fxshuffle": "Rearrange the random parts of this effect.",
+  "#fxedit": "Open this layout on the Paint tab to change it by hand.",
+  "#fxsave": "Save this effect as a scene, so a schedule can show it. No name uses the effect's name.",
   "[data-tab=scenes]": "Your saved looks.",
   "[data-tab=presets]": "Ready-made animations.",
   "[data-tab=schedules]": "Turn scenes on and off automatically.",
@@ -1186,6 +1325,10 @@ const INFO = [
   ["label[for=effect]", "Effect", "Animates the colours you painted. The lights run it themselves, so it keeps going when this page is closed."],
   ["label[for=speed]", "Speed", "How fast the effect runs, from 1 to 10. It does nothing when the effect is None."],
   ["#livelabel", "Send as I paint", "Ticked: every change goes to the lights about half a second after you stop. Unticked: nothing is sent until you press Send to lights."],
+  ["#fxcolorslabel", "Colours", "The colours this effect uses, in order. Black means unlit. Effects that take a palette use these only when the palette is My three colours."],
+  ["label[for=fxpal]", "Palette", "A ready-made set of colours for the effect to draw from. My three colours uses the colours above."],
+  ["label[for=fxmotion]", "Motion", "Which of the controller's own movements animates the layout. Each effect starts on the one that suits it."],
+  ["label[for=fxspeed]", "Speed", "How fast the motion runs, from 1 to 10."],
   ["label[for=sscene]", "Scene to show", "The saved scene this schedule puts on the lights. Save one from the Paint tab first."],
   ["label[for=sstart]", "Turn on at", "A set clock time, or sunset or sunrise. For sunset and sunrise, the number is minutes after it; use a negative number for before."],
   ["label[for=send_]", "Turn off at", "When the lights go off again. An off time earlier than the on time means the next day. Leave on never turns them off."],
@@ -1253,7 +1396,7 @@ document.addEventListener("click", (ev) => {
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") hideTip(); });
 addEventListener("scroll", hideTip, true); addEventListener("resize", hideTip);
 
-const HELP_TOPICS = [["start", "Getting started"], ["paint", "Paint"], ["scenes", "Scenes"], ["presets", "Presets"],
+const HELP_TOPICS = [["start", "Getting started"], ["paint", "Paint"], ["effects", "Effects"], ["scenes", "Scenes"], ["presets", "Presets"],
   ["schedules", "Schedules"], ["settings", "Settings"], ["bluetooth", "Bluetooth"], ["trouble", "If something is wrong"], ["keys", "Shortcuts"]];
 HELP_TOPICS.forEach(([id, label]) => $("helpnav").appendChild(btn(label, () => $("help-" + id).scrollIntoView({ behavior: "smooth", block: "start" }))));
 function openHelp(topic) {
@@ -1275,6 +1418,7 @@ function showTab(name) {
   document.querySelectorAll("nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === name));
   document.querySelectorAll("main > section").forEach((s) => (s.hidden = s.id !== "tab-" + name));
   if (name === "schedules") loadSchedules();
+  if (name === "effects" && !fxList) loadEffects();
   if (name === "bluetooth") loadBluetooth();
 }
 document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));

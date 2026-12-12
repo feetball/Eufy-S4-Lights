@@ -274,3 +274,31 @@ def test_running_run_and_catch_up_after_restart():
         await runner._fire(s, "end")         # switching off cancels it
         assert not runner.owed and shown[-1] == "off"
     asyncio.run(go())
+
+
+def test_wled_effects_fit_the_controller():
+    from s4bridge import wled
+    listed = wled.catalog()
+    assert len(listed["effects"]) == len(wled.EFFECTS) and listed["palettes"][0]["id"] == ""
+    colors = [[255, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 255, 0, 0]]
+    for key, spec in wled.EFFECTS.items():
+        for n in (144, 30, 1):
+            for size in (1, spec[5], 100):
+                for palette in (None, "party"):
+                    out = wled.render(key, n, colors, palette, size, seed=7)
+                    lights = out["lights"]
+                    assert len(lights) == n, key
+                    assert all(len(c) == 5 and all(0 <= v <= 255 for v in c) for c in lights), key
+                    assert len({tuple(c) for c in lights}) <= p.MAX_PALETTE, key
+                    assert out["effect"] in p.EFFECTS and 1 <= out["speed"] <= p.MAX_SPEED
+                    p.color_tail(lights, out["effect"], out["speed"])  # encodes as a real frame
+        assert any(any(c) for c in wled.render(key, 144, colors)["lights"]), f"{key} is all dark"
+    # same seed, same layout; a new seed reshuffles the random ones
+    assert wled.render("twinkle", 144, colors, seed=1) == wled.render("twinkle", 144, colors, seed=1)
+    assert wled.render("twinkle", 144, colors, seed=1) != wled.render("twinkle", 144, colors, seed=2)
+    assert wled.render("theater", 9, colors, size=1)["lights"][:4] == [colors[0], colors[1], colors[1], colors[0]]
+    try:
+        wled.render("nope", 144)
+        assert False
+    except ValueError:
+        pass

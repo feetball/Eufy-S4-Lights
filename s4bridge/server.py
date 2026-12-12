@@ -10,6 +10,7 @@ from aiohttp import web
 
 from . import __version__, protocol as p
 from . import scan as sc
+from . import wled
 from .light import BaseLight, LightError
 from .scheduler import Scheduler, next_events
 from .store import Store
@@ -177,6 +178,24 @@ def build_app(light: BaseLight, store: Store) -> web.Application:
         )
         return web.json_response(state_payload())
 
+    async def get_wled(_request):
+        return web.json_response(wled.catalog())
+
+    async def post_wled_render(request):
+        # Lays the effect out for this strip. Nothing is sent to the lights:
+        # the page shows the result and paints it like any other layout.
+        body = await request.json()
+        try:
+            size = body.get("size")
+            out = wled.render(
+                str(body.get("effect")), int(light.snapshot().get("segments") or 144), body.get("colors"),
+                body.get("palette") or None, None if size is None else int(size), int(body.get("seed") or 0),
+                store.data["settings"]["palette_limit"],
+            )
+        except (ValueError, TypeError) as exc:
+            raise BadRequest(str(exc)) from exc
+        return web.json_response(out)
+
     async def get_presets(_request):
         return web.json_response(sorted(PRESETS))
 
@@ -312,6 +331,8 @@ def build_app(light: BaseLight, store: Store) -> web.Application:
         web.post("/api/power", post_power),
         web.post("/api/brightness", post_brightness),
         web.post("/api/paint", post_paint),
+        web.get("/api/wled", get_wled),
+        web.post("/api/wled/render", post_wled_render),
         web.get("/api/presets", get_presets),
         web.post("/api/presets/apply", post_preset),
         web.get("/api/scenes", get_scenes),
