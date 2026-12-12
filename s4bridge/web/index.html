@@ -34,6 +34,7 @@ h2 { font-size: 1.05rem; margin: 0 0 .6rem; font-weight: 600; }
 p { margin: .3rem 0 .8rem; max-width: 68ch; }
 .muted { color: var(--muted); }
 .cannot { color: var(--bad); }
+.skipped { color: var(--lamp); }
 .small { font-size: .88rem; }
 
 header { display: flex; flex-wrap: wrap; gap: .8rem 1.4rem; align-items: center; padding: .9rem 1.2rem; }
@@ -961,7 +962,16 @@ async function loadSchedules() {
     const next = document.createElement("div"); next.className = "small muted";
     const noSun = usesSun && (settings.latitude == null || settings.longitude == null);
     if (s.enabled && noSun) { next.className = "small cannot"; next.textContent = "Will not run: sunset and sunrise need your location. Add it under Settings."; }
-    else next.textContent = !s.enabled ? "" : s.next && s.next.start ? `Next on: ${s.next.start.replace("T", " ")}` : "No upcoming start in the next week";
+    else if (!s.enabled) next.textContent = "";
+    else if (s.next && s.next.start) {
+      // Say which day, and say so plainly when today is skipped: an unticked
+      // day is the usual reason a schedule "did not run".
+      const when = new Date(s.next.start), today = (new Date().getDay() + 6) % 7;  // Monday = 0, as on the bridge
+      const skipped = s.days.length && !s.days.includes(today);
+      next.textContent = `Next on: ${when.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}, ${s.next.start.slice(11, 16)}`
+        + (skipped ? `. Not today: ${DAYS[today]} is not ticked.` : "");
+      if (skipped) next.className = "small skipped";
+    } else next.textContent = "No upcoming start in the next week";
     left.append(name, meta, next);
     const actions = document.createElement("div"); actions.className = "row";
     actions.append(
