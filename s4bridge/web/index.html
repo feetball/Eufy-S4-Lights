@@ -33,6 +33,7 @@ h1 { font-size: 1.25rem; margin: 0; font-weight: 600; letter-spacing: .01em; }
 h2 { font-size: 1.05rem; margin: 0 0 .6rem; font-weight: 600; }
 p { margin: .3rem 0 .8rem; max-width: 68ch; }
 .muted { color: var(--muted); }
+.cannot { color: var(--bad); }
 .small { font-size: .88rem; }
 
 header { display: flex; flex-wrap: wrap; gap: .8rem 1.4rem; align-items: center; padding: .9rem 1.2rem; }
@@ -309,7 +310,7 @@ kbd { font: .8rem ui-monospace, Menlo, Consolas, monospace; background: var(--du
     </form>
     <div>
       <div id="schedlist" class="list"></div>
-      <p id="sunwarn" class="small muted" hidden>Sunset and sunrise need your location. Add it under Settings.</p>
+      <p id="sunwarn" class="small cannot" hidden>A schedule above cannot run until you add your location. <button type="button" id="gosettings">Open Settings</button></p>
     </div>
   </div>
 </section>
@@ -440,6 +441,7 @@ kbd { font: .8rem ui-monospace, Menlo, Consolas, monospace; background: var(--du
       <li><b>From / Until.</b> Limits the schedule to part of the year, written month-day: 12-01 to 01-06 runs from 1 December to 6 January, every year. Fill in both, or leave both blank for all year.</li>
       <li><b>Brightness.</b> Leave blank to keep the scene's own brightness.</li>
       <li><b>Pause</b> keeps a schedule but stops it running until you press Resume.</li>
+      <li><b>Catching up.</b> If the bridge starts up, or gets the lights back, partway through a schedule's on-time, it shows the scene then. This needs a turn-off time; a schedule set to Leave on is only retried for 15 minutes.</li>
     </ul>
     <p>Sunset and sunrise need your location under Settings. Schedules run on the bridge, so this page does not need to be open, but the bridge must be running and connected.</p>
 
@@ -925,6 +927,7 @@ function resetSchedForm() {
   editingSchedule = null; $("schedform").reset(); $("schedtitle").textContent = "New schedule"; $("schedcancel").hidden = true; syncTimeInputs();
 }
 $("schedcancel").onclick = resetSchedForm;
+$("gosettings").onclick = () => { showTab("settings"); $("lat").focus(); };
 $("schedform").onsubmit = async (ev) => {
   ev.preventDefault();
   if (!$("sscene").value) return toast("Save a scene first, then schedule it.", true);
@@ -956,7 +959,9 @@ async function loadSchedules() {
     const window_ = s.from && s.to ? `, ${s.from} to ${s.to}` : "";
     meta.textContent = `“${scene ? scene.name : "missing scene"}” on at ${describe(s.start)}, off: ${describe(s.end)}; ${days}${window_}`;
     const next = document.createElement("div"); next.className = "small muted";
-    next.textContent = !s.enabled ? "" : s.next && s.next.start ? `Next on: ${s.next.start.replace("T", " ")}` : "No upcoming start in the next week";
+    const noSun = usesSun && (settings.latitude == null || settings.longitude == null);
+    if (s.enabled && noSun) { next.className = "small cannot"; next.textContent = "Will not run: sunset and sunrise need your location. Add it under Settings."; }
+    else next.textContent = !s.enabled ? "" : s.next && s.next.start ? `Next on: ${s.next.start.replace("T", " ")}` : "No upcoming start in the next week";
     left.append(name, meta, next);
     const actions = document.createElement("div"); actions.className = "row";
     actions.append(

@@ -232,3 +232,45 @@ def test_pause_retarget_and_saved_target(tmp_path):
 
 async def _noop(*_args):
     return None
+
+
+def test_running_run_and_catch_up_after_restart():
+    s = {"id": "a", "name": "Eve", "enabled": True, "scene_id": "x", "days": [], "from": None, "to": None,
+         "start": {"type": "clock", "time": "17:00"}, "end": {"type": "clock", "time": "06:00"}}
+    assert sch.running(s, {}, dt.datetime(2026, 12, 11, 20, 48)) == dt.datetime(2026, 12, 12, 6, 0)
+    assert sch.running(s, {}, dt.datetime(2026, 12, 12, 5, 59)) == dt.datetime(2026, 12, 12, 6, 0)
+    assert sch.running(s, {}, dt.datetime(2026, 12, 12, 6, 0)) is None
+    assert sch.running(s, {}, dt.datetime(2026, 12, 11, 16, 59)) is None
+    assert sch.running({**s, "end": None}, {}, dt.datetime(2026, 12, 11, 20, 48)) is None
+    assert sch.running({**s, "enabled": False}, {}, dt.datetime(2026, 12, 11, 20, 48)) is None
+
+    class FakeStore:
+        data = {"settings": {}}
+        def items(self, kind): return [s]
+        def get(self, kind, item_id): return s if item_id == "a" else None
+
+    shown, reachable = [], [False]
+    async def apply_scene(scene_id, brightness=None):
+        if not reachable[0]:
+            raise RuntimeError("lights out of reach")
+        shown.append(scene_id)
+    async def turn_off(): shown.append("off")
+
+    async def go():
+        runner = sch.Scheduler(FakeStore(), apply_scene, turn_off)
+        now = dt.datetime.now().replace(hour=20, minute=48)
+        runner.catch_up(now)
+        assert runner.owed == {"a": sch.running(s, {}, now)}
+        await runner._settle(now)            # lights not connected yet: keep it owed, quietly
+        assert runner.owed and not shown and not runner.log
+        reachable[0] = True
+        await runner._settle(now)            # connected: the scene goes on, once
+        await runner._settle(now)
+        assert shown == ["x"] and not runner.owed
+        assert runner.log[-1]["ok"] and runner.log[-1]["late"]
+        reachable[0] = False                 # an on-time start that fails is owed too
+        await runner._fire(s, "start")
+        assert "a" in runner.owed and runner.log[-1]["ok"] is False
+        await runner._fire(s, "end")         # switching off cancels it
+        assert not runner.owed and shown[-1] == "off"
+    asyncio.run(go())
