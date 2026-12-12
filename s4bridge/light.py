@@ -197,6 +197,7 @@ class BleLight(BaseLight):
         self.fragments: dict[tuple[int, int], dict[int, bytes]] = {}
         self.poller: asyncio.Task | None = None
         self.connected_at = 0.0
+        self.wake = asyncio.Event()  # set when the link drops, to reconnect without waiting for the next poll
 
     # ---------------------------------------------------------- lifecycle
     async def start(self) -> None:
@@ -221,7 +222,12 @@ class BleLight(BaseLight):
                 log.warning("status poll failed: %s", exc)
             except Exception:
                 log.exception("status poll crashed")
-            await asyncio.sleep(POLL_SECONDS)
+            # Sleep until the next poll, or until the link drops. The S4 hangs
+            # up about 45 s after every connect, so reconnect straight away.
+            self.wake.clear()
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self.wake.wait(), POLL_SECONDS)
+                await asyncio.sleep(1.0)  # let BlueZ finish tearing the old link down
 
     async def scan(self, seconds: float) -> dict:
         # No lock: the scan shares one discovery session with the bridge's own
@@ -420,8 +426,12 @@ class BleLight(BaseLight):
 
     def _on_disconnect(self, _client) -> None:
         if self.state["connected"]:  # still marked connected: we did not ask for this
-            log.warning("Bluetooth link to %s dropped after %.0f s",
-                        self.state.get("name"), time.monotonic() - self.connected_at)
+            lasted = time.monotonic() - self.connected_at
+            log.warning("Bluetooth link to %s dropped after %.0f s", self.state.get("name"), lasted)
+            # A link that dies at once points at a real fault; leave that to
+            # the ordinary poll so the bridge does not hammer the controller.
+            if lasted >= 10 and not self.state["paused"]:
+                self.wake.set()
         self.session_key = None
         self.state["connected"] = False
 
