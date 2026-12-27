@@ -252,15 +252,6 @@ def colorwaves(c: Ctx):  # palette band with slow swells of brightness
     return out
 
 
-def pride(c: Ctx):  # rainbow with a rolling shimmer of brightness
-    turns = c.scaled(1, 4)
-    out = []
-    for i in range(c.n):
-        swell = 0.6 + 0.4 * math.sin(2 * math.pi * i * 5 / c.n)
-        out.append(dim(hue(snap(i * turns / c.n, 12)), snap(swell, 3)))
-    return out
-
-
 def bpm(c: Ctx):  # palette in bars with a bright leading edge
     bar = c.scaled(4, 24)
     return [dim(c.step(i // bar), snap(0.25 + 0.75 * ((i % bar) + 1) / bar, 6)) for i in range(c.n)]
@@ -415,7 +406,6 @@ EFFECTS: dict[str, tuple] = {
     "palette": ("Palette", "Colour flows", palette_flow, "chase", 4, 1, "Repeats", 3, True, False, "The chosen palette as a smooth moving band."),
     "colorful": ("Colorful", "Colour flows", colorful, "chase", 5, 20, "Run length", 3, True, False, "The palette in solid blocks, moving."),
     "colorwaves": ("Colorwaves", "Colour flows", colorwaves, "chase", 3, 30, "Repeats", 3, True, False, "The palette with slow swells of brightness."),
-    "pride": ("Pride 2015", "Colour flows", pride, "chase", 4, 30, "Rainbows on the strip", 0, False, False, "A rainbow with a rolling shimmer."),
     "bpm": ("Bpm", "Colour flows", bpm, "chase", 7, 40, "Bar length", 3, True, False, "Palette bars with a bright leading edge."),
     "pacifica": ("Pacifica", "Colour flows", pacifica, "chase", 2, 50, "Waves", 0, False, False, "Slow sea swells in blue and green."),
     "aurora": ("Aurora", "Colour flows", aurora, "chase", 2, 50, "Waves", 3, True, False, "Soft drifting curtains of light."),

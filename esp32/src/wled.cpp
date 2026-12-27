@@ -326,16 +326,6 @@ Lights colorwaves(Ctx& c) {  // palette band with slow swells of brightness
   return out;
 }
 
-Lights pride(Ctx& c) {  // rainbow with a rolling shimmer of brightness
-  const long turns = c.scaled(1, 4);
-  Lights out;
-  for (long i = 0; i < c.n; i++) {
-    const double swell = 0.6 + 0.4 * std::sin(2 * PI * i * 5 / c.n);
-    out.push_back(dim(hue(snap(static_cast<double>(i * turns) / c.n, 12)), snap(swell, 3)));
-  }
-  return out;
-}
-
 Lights bpm(Ctx& c) {  // palette in bars with a bright leading edge
   const long bar = c.scaled(4, 24);
   Lights out;
@@ -540,7 +530,6 @@ const EffectDef EFFECTS[] = {
     {"palette", "Palette", "Colour flows", palette_flow, "chase", 4, 1, "Repeats", 3, true, false, "The chosen palette as a smooth moving band."},
     {"colorful", "Colorful", "Colour flows", colorful, "chase", 5, 20, "Run length", 3, true, false, "The palette in solid blocks, moving."},
     {"colorwaves", "Colorwaves", "Colour flows", colorwaves, "chase", 3, 30, "Repeats", 3, true, false, "The palette with slow swells of brightness."},
-    {"pride", "Pride 2015", "Colour flows", pride, "chase", 4, 30, "Rainbows on the strip", 0, false, false, "A rainbow with a rolling shimmer."},
     {"bpm", "Bpm", "Colour flows", bpm, "chase", 7, 40, "Bar length", 3, true, false, "Palette bars with a bright leading edge."},
     {"pacifica", "Pacifica", "Colour flows", pacifica, "chase", 2, 50, "Waves", 0, false, false, "Slow sea swells in blue and green."},
     {"aurora", "Aurora", "Colour flows", aurora, "chase", 2, 50, "Waves", 3, true, false, "Soft drifting curtains of light."},
