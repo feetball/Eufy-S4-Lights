@@ -159,15 +159,7 @@ GET  /api/schedules        POST /api/schedules
 ```
 
 `lights[0]` is the light nearest the controller. Effects: `static`, `chase`,
-`chase_reverse`, `swap`, `fade`, `flash`, `breathe`, `bloom`.
-
-`bloom` is not one of the controller's motions. Every other run of colour,
-starting with the first, opens from its middle until the runs meet, then
-closes again. The bridge sends each step as a still layout (about 7 a second
-at speed 8), so it only moves while the bridge is connected. It holds still
-during the reconnect after each of the controller's 46-second hang-ups. It has
-not been tried on a real S4 yet; how fast the controller accepts steps, and
-whether it writes each one to its flash memory, are unknown.
+`chase_reverse`, `swap`, `fade`, `flash`, `breathe`.
 
 `/api/wled` lists effects named after WLED's, and `/api/wled/render` lays one
 out for this strip and returns `{"lights", "effect", "speed"}` to pass to

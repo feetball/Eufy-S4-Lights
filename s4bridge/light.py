@@ -6,9 +6,7 @@ import contextlib
 import logging
 import struct
 import time
-from collections.abc import Callable
 
-from . import motion
 from . import protocol as p
 from . import scan as sc
 
@@ -22,18 +20,6 @@ TARGET_SCAN_SECONDS = 45.0
 
 class LightError(Exception):
     """Something went wrong talking to the light; the message is for the UI."""
-
-
-class Show:
-    """A motion the bridge sends step by step (see motion.py)."""
-
-    def __init__(self, lights: list[p.Color], speed: int) -> None:
-        self.lights = lights
-        self.seconds = motion.step_ms(speed) / 1000
-        self.steps = motion.bloom_steps(lights)
-
-    def tail(self, step: int) -> bytes:
-        return p.color_tail(motion.bloom_frame(self.lights, step), "static")
 
 
 class BaseLight:
@@ -61,56 +47,12 @@ class BaseLight:
         self.default_target: tuple[str | None, str | None] = (None, None)
         self.lights: list[p.Color] | None = None  # last layout we sent
         self.lock = asyncio.Lock()
-        self.show: Show | None = None  # the motion being sent step by step, if any
-        self.player: asyncio.Task | None = None
 
     async def start(self) -> None: ...
+    async def stop(self) -> None: ...
 
-    async def stop(self) -> None:
-        self.show = None
-        if self.player:
-            self.player.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self.player
-
-    async def command(
-        self, opcode: int, tail: bytes, label: str, wanted: Callable[[], bool] | None = None
-    ) -> None:
-        """Send a command and wait for the light to accept it.
-
-        `wanted` marks a step of a running show: it is asked once the link is
-        free, and the step is dropped if something newer has replaced the show.
-        """
+    async def command(self, opcode: int, tail: bytes, label: str) -> None:
         raise NotImplementedError
-
-    # -------------------------------------------- motions the bridge sends
-    def _playing(self, show: Show) -> bool:
-        """Whether `show` is still wanted and the lights are there to show it."""
-        return self.show is show and self.state["power"] is not False and not self.state["paused"]
-
-    async def _play(self, show: Show) -> None:
-        loop = asyncio.get_running_loop()
-        step, due, wait = 0, loop.time() + show.seconds, 0.0
-        while self.show is show:
-            if not self._playing(show):  # switched off or disconnected: carry on afterwards
-                await asyncio.sleep(0.5)
-                due = loop.time()
-                continue
-            if not self.state["connected"]:
-                await asyncio.sleep(1.0)  # let BlueZ finish tearing the old link down
-            await asyncio.sleep(max(0.01, due - loop.time()))
-            following = (step + 1) % show.steps
-            try:
-                await self.command(p.OP_COLOR, show.tail(following), "paint", lambda: self._playing(show))
-            except Exception as exc:
-                wait = min(30.0, wait * 2 or 2.0)
-                log.warning("motion step failed, trying again in %.0f s: %s", wait, exc)
-                await asyncio.sleep(wait)
-                due = loop.time()
-                continue
-            # A slow link stretches the motion instead of skipping steps.
-            step, wait = following, 0.0
-            due = max(due + show.seconds, loop.time())
 
     async def refresh(self) -> dict:
         raise NotImplementedError
@@ -156,7 +98,6 @@ class BaseLight:
     async def set_target(self, name: str | None, address: str | None) -> dict:
         async with self.lock:
             self.want_name, self.want_address = name, address
-            self.show = None
             self._forget_identity()
             self.state["paused"] = False
         return self.snapshot()
@@ -182,14 +123,7 @@ class BaseLight:
         lights = [tuple(int(c) for c in color) for color in lights]
         if segments:
             lights = (lights + [(0, 0, 0, 0, 0)] * segments)[:segments]
-        show = None
-        if effect in motion.STREAMED:
-            if not lights:
-                raise p.ProtocolError("no lights given")
-            limit = max(1, min(palette_limit, p.MAX_PALETTE - 1))  # room for unlit
-            show = Show(p.reduce_palette(lights, limit), speed)
-        tail = show.tail(0) if show else p.color_tail(lights, effect, speed, palette_limit)
-        self.show = None
+        tail = p.color_tail(lights, effect, speed, palette_limit)
         if not self.state.get("power"):
             await self.set_power(True)
             await asyncio.sleep(0.5)
@@ -197,13 +131,9 @@ class BaseLight:
             await self.set_brightness(brightness)
         await self.command(p.OP_COLOR, tail, "paint")
         self.lights = lights
-        self.show = show
-        if show:
-            self.player = asyncio.create_task(self._play(show))
 
     async def raw(self, opcode: int, tail: bytes, brightness: int | None = None) -> None:
         """Replay a captured frame tail (used for the E22 preset library)."""
-        self.show = None
         if not self.state.get("power"):
             await self.set_power(True)
             await asyncio.sleep(0.5)
@@ -211,7 +141,6 @@ class BaseLight:
             await self.set_brightness(brightness)
         await self.command(opcode, tail, f"preset 0x{opcode:04x}")
         self.lights = None
-        self.show = None  # in case a paint finished while this one waited
 
 
 class MockLight(BaseLight):
@@ -230,13 +159,9 @@ class MockLight(BaseLight):
         self.default_target = ("T8L04_MOCK", None)
         self.sent: list[tuple[int, bytes]] = []
 
-    async def command(self, opcode, tail, label, wanted=None) -> None:
+    async def command(self, opcode: int, tail: bytes, label: str) -> None:
         async with self.lock:
-            if wanted and not wanted():
-                return
             await asyncio.sleep(0.05)
-            if wanted:  # not recorded: a motion would grow the list for ever
-                return
             self.sent.append((opcode, tail))
             self.state["last_command"] = {"label": label, "ok": True, "at": time.time()}
 
@@ -279,7 +204,6 @@ class BleLight(BaseLight):
         self.poller = asyncio.create_task(self._poll())
 
     async def stop(self) -> None:
-        await super().stop()
         if self.poller:
             self.poller.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -380,7 +304,6 @@ class BleLight(BaseLight):
         async with self.lock:
             await self._disconnect()
             self.want_name, self.want_address = name, address
-            self.show = None
             self._forget_identity()
             self.state["paused"] = False
         log.info("controller set to %s", name or address or "strongest T8L light")
@@ -603,10 +526,8 @@ class BleLight(BaseLight):
             future.set_result(body)
 
     # ----------------------------------------------------------- commands
-    async def command(self, opcode, tail, label, wanted=None) -> None:
+    async def command(self, opcode: int, tail: bytes, label: str) -> None:
         async with self.lock:
-            if wanted and not wanted():
-                return
             if self.state["paused"]:
                 raise LightError("The bridge is disconnected on purpose. Press Connect on the Bluetooth tab.")
             last: Exception | None = None
@@ -623,8 +544,7 @@ class BleLight(BaseLight):
                         raise LightError(
                             f"The light rejected the {label} command (reply {reply.hex()})."
                         )
-                    if not wanted:  # the steps of a motion are not worth reporting
-                        self.state["last_command"] = {"label": label, "ok": True, "at": time.time()}
+                    self.state["last_command"] = {"label": label, "ok": True, "at": time.time()}
                     self.state["last_error"] = None
                     return
                 except LightError as exc:

@@ -5,8 +5,7 @@ that: it takes one layout (a colour per light, at most 50 different colours)
 and runs one of six built-in motions over it by itself. So each effect here
 is a recipe: a layout plus the motion that comes closest to the WLED effect of
 the same name. The result is an ordinary paint, so it can be saved as a scene
-and put on a schedule, and it keeps running with the bridge switched off. The
-exception is Bloom, whose motion the bridge sends step by step (see motion.py).
+and put on a schedule, and it keeps running with the bridge switched off.
 
 Effects WLED draws frame by frame with no fixed pattern (fire, fireworks,
 bouncing balls, ripple and the like) have no counterpart and are left out.
@@ -123,12 +122,6 @@ def solid(c: Ctx):
 def blocks(c: Ctx):  # two colours in alternating runs
     run = c.scaled(1, 24)
     return c.repeat([c.c1] * run + [c.c2] * run)
-
-
-def bloom(c: Ctx):  # colour 1 in runs of about 4 in 10; the motion opens and closes them
-    half = c.scaled(2, 20)
-    run = 2 * (half // 2)
-    return c.repeat([c.c1] * run + [c.c2] * (2 * half - run))
 
 
 def tri_blocks(c: Ctx):
@@ -384,7 +377,6 @@ EFFECTS: dict[str, tuple] = {
     "chase": ("Chase", "Chases", chase, "chase", 6, 15, "Run length", 2, False, False, "Runs of one colour travel over another."),
     "chase2": ("Chase 2", "Chases", blocks, "chase", 6, 15, "Run length", 2, False, False, "Two colours in equal runs, travelling."),
     "chase3": ("Chase 3", "Chases", tri_blocks, "chase", 6, 15, "Run length", 3, False, False, "Three colours in equal runs, travelling."),
-    "bloom": ("Bloom", "Chases", bloom, "bloom", 8, 18, "Spacing", 2, False, False, "One colour opens from evenly spaced points until it fills the strip, then closes again."),
     "theater": ("Theater", "Chases", theater, "chase", 5, 15, "Gap", 2, False, False, "Marquee lights: every few lights lit, stepping along."),
     "theater_rainbow": ("Theater Rainbow", "Chases", theater_rainbow, "chase", 5, 15, "Gap", 0, False, False, "Marquee lights in rainbow colours."),
     "chase_rainbow": ("Chase Rainbow", "Chases", chase_rainbow, "chase", 6, 15, "Run length", 1, False, False, "Runs of one colour travel over a rainbow."),
@@ -422,17 +414,13 @@ EFFECTS: dict[str, tuple] = {
     "halloween_eyes": ("Halloween Eyes", "Sparkle", halloween_eyes, "breathe", 3, 40, "How many", 1, False, True, "Pairs of eyes glowing in the dark."),
 }
 
-# Colours the page picks along with an effect that is known by them.
-START_COLORS: dict[str, list[Color]] = {"bloom": [RED, GREEN]}
-
 
 def catalog() -> dict:
     """Everything the page needs to list the effects and palettes."""
     return {
         "effects": [
             {"id": key, "name": name, "group": group, "motion": motion, "speed": speed, "size": size,
-             "size_label": label, "colors": colors, "palette": palette, "random": rand, "about": about,
-             "start_colors": [list(c) for c in START_COLORS.get(key, [])]}
+             "size_label": label, "colors": colors, "palette": palette, "random": rand, "about": about}
             for key, (name, group, _fn, motion, speed, size, label, colors, palette, rand, about) in EFFECTS.items()
         ],
         "palettes": [{"id": "", "name": "My three colours", "stops": []}] + [

@@ -167,12 +167,6 @@ Lights blocks(Ctx& c) {  // two colours in alternating runs
   return c.repeat(run({{c.c1, r}, {c.c2, r}}));
 }
 
-Lights bloom(Ctx& c) {  // colour 1 in runs of about 4 in 10; the motion opens and closes them
-  const long half = c.scaled(2, 20);
-  const long r = 2 * (half / 2);
-  return c.repeat(run({{c.c1, r}, {c.c2, 2 * half - r}}));
-}
-
 Lights tri_blocks(Ctx& c) {
   const long r = c.scaled(1, 24);
   return c.repeat(run({{c.c1, r}, {c.c2, r}, {c.c3, r}}));
@@ -508,7 +502,6 @@ const EffectDef EFFECTS[] = {
     {"chase", "Chase", "Chases", chase, "chase", 6, 15, "Run length", 2, false, false, "Runs of one colour travel over another."},
     {"chase2", "Chase 2", "Chases", blocks, "chase", 6, 15, "Run length", 2, false, false, "Two colours in equal runs, travelling."},
     {"chase3", "Chase 3", "Chases", tri_blocks, "chase", 6, 15, "Run length", 3, false, false, "Three colours in equal runs, travelling."},
-    {"bloom", "Bloom", "Chases", bloom, "bloom", 8, 18, "Spacing", 2, false, false, "One colour opens from evenly spaced points until it fills the strip, then closes again."},
     {"theater", "Theater", "Chases", theater, "chase", 5, 15, "Gap", 2, false, false, "Marquee lights: every few lights lit, stepping along."},
     {"theater_rainbow", "Theater Rainbow", "Chases", theater_rainbow, "chase", 5, 15, "Gap", 0, false, false, "Marquee lights in rainbow colours."},
     {"chase_rainbow", "Chase Rainbow", "Chases", chase_rainbow, "chase", 6, 15, "Run length", 1, false, false, "Runs of one colour travel over a rainbow."},
@@ -603,14 +596,7 @@ void catalog(JsonOut& out) {
         .field("palette", d.palette)
         .field("random", d.random)
         .field("about", d.about)
-        .key("start_colors")
-        .beginArray();
-    if (std::string(d.id) == "bloom") {  // colours the page picks along with it
-      for (const Color& c : {rgb(255, 0, 0), rgb(0, 255, 0)}) {
-        out.beginArray().value(c[0]).value(c[1]).value(c[2]).value(c[3]).value(c[4]).endArray();
-      }
-    }
-    out.endArray().endObject();
+        .endObject();
   }
   out.endArray().key("palettes").beginArray();
   out.beginObject().field("id", "").field("name", "My three colours").key("stops").beginArray().endArray().endObject();

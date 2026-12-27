@@ -14,7 +14,6 @@
 
 #include "clean.h"
 #include "log.h"
-#include "motion.h"
 
 namespace {
 
@@ -134,7 +133,7 @@ bool parseScene(JsonObjectConst o, Scene& s) {
     s.lights.push_back(color);
   }
   s.effect = o["effect"].is<const char*>() ? text(o["effect"]) : "static";
-  if (!motion::known(s.effect)) return false;
+  if (proto::effectCode(s.effect) < 0) return false;
   s.speed = o["speed"].is<long>() ? static_cast<int>(o["speed"].as<long>()) : 5;
   return true;
 }

@@ -39,7 +39,7 @@ time.tzset()
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
 from s4bridge import protocol as p  # noqa: E402
-from s4bridge import motion, server, wled  # noqa: E402
+from s4bridge import server, wled  # noqa: E402
 from s4bridge.light import MockLight  # noqa: E402
 from s4bridge.store import Store  # noqa: E402
 
@@ -79,7 +79,7 @@ def scene_body():
         body.update(kind="preset", preset=rng.choice(PRESETS + ["nope"]))
     else:
         if rng.random() < 0.7:
-            body["effect"] = rng.choice(list(motion.MOTIONS) + ["bogus"])
+            body["effect"] = rng.choice(list(p.EFFECTS) + ["bogus"])
         if rng.random() < 0.5:
             body["speed"] = rng.choice([1, 5, 10, 11, "3", "x"])
         body["lights"] = rng.choice([[color() for _ in range(rng.randrange(1, 6))]] * 4 + [[], "x", [[1, 2, 3]]])
@@ -175,7 +175,7 @@ def requests(count: int):
         elif r < 0.72:
             body = {"lights": rng.choice([[color()], [color() for _ in range(3)], [], "x", [[1, 2]]])}
             if rng.random() < 0.6:
-                body["effect"] = rng.choice(list(motion.MOTIONS) + ["bogus", None, 3])
+                body["effect"] = rng.choice(list(p.EFFECTS) + ["bogus", None, 3])
             if rng.random() < 0.5:
                 body["speed"] = rng.choice([1, 5, 99, "4", "x"])
             yield "POST", "/api/paint", body

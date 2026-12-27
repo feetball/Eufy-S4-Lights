@@ -277,7 +277,7 @@ def test_running_run_and_catch_up_after_restart():
 
 
 def test_wled_effects_fit_the_controller():
-    from s4bridge import motion, wled
+    from s4bridge import wled
     listed = wled.catalog()
     assert len(listed["effects"]) == len(wled.EFFECTS) and listed["palettes"][0]["id"] == ""
     colors = [[255, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 255, 0, 0]]
@@ -290,9 +290,8 @@ def test_wled_effects_fit_the_controller():
                     assert len(lights) == n, key
                     assert all(len(c) == 5 and all(0 <= v <= 255 for v in c) for c in lights), key
                     assert len({tuple(c) for c in lights}) <= p.MAX_PALETTE, key
-                    assert out["effect"] in motion.MOTIONS and 1 <= out["speed"] <= p.MAX_SPEED
-                    if out["effect"] in p.EFFECTS:
-                        p.color_tail(lights, out["effect"], out["speed"])  # encodes as a real frame
+                    assert out["effect"] in p.EFFECTS and 1 <= out["speed"] <= p.MAX_SPEED
+                    p.color_tail(lights, out["effect"], out["speed"])  # encodes as a real frame
         assert any(any(c) for c in wled.render(key, 144, colors)["lights"]), f"{key} is all dark"
     # same seed, same layout; a new seed reshuffles the random ones
     assert wled.render("twinkle", 144, colors, seed=1) == wled.render("twinkle", 144, colors, seed=1)
@@ -303,96 +302,3 @@ def test_wled_effects_fit_the_controller():
         assert False
     except ValueError:
         pass
-
-
-def test_bloom_matches_the_filmed_lights():
-    from s4bridge import motion, wled
-    red, green = (255, 0, 0, 0, 0), (0, 255, 0, 0, 0)
-    out = wled.render("bloom", 40, [red, green])
-    lights = [tuple(c) for c in out["lights"]]
-    # The first 20 lamps of the shop front, one line per step, read off the video.
-    filmed = [
-        "RRRRggggggRRRRgggggg",
-        "RRRRRggggRRRRRRggggR",
-        "RRRRRRggRRRRRRRRggRR",
-        "RRRRRRRRRRRRRRRRRRRR",
-        "RRRRRRggRRRRRRRRggRR",
-        "RRRRRggggRRRRRRggggR",
-        "RRRRggggggRRRRgggggg",
-        "gRRggggggggRRggggggg",
-        "gggggggggggggggggggg",
-        "gRRggggggggRRggggggg",
-    ]
-    assert motion.bloom_steps(lights) == len(filmed)
-    for step in range(25):  # and round again
-        shown = "".join("R" if c == red else "g" for c in motion.bloom_frame(lights, step))
-        assert shown[:20] == filmed[step % 10], step
-    assert out["effect"] == "bloom" and motion.step_ms(out["speed"]) == 137
-
-
-def test_bloom_copes_with_any_layout():
-    from s4bridge import motion
-    a, b, off = (255, 0, 0, 0, 0), (0, 0, 9, 0, 0), (0, 0, 0, 0, 0)
-    for lights in ([a], [a, b], [a] * 7, [a, b] * 72, [a] * 3 + [b] * 141, [b] * 5 + [a] * 2 + [off] * 9):
-        steps = motion.bloom_steps(lights)
-        frames = [motion.bloom_frame(lights, k) for k in range(steps + 1)]
-        assert frames[0] == lights == frames[steps]
-        assert all(len(f) == len(lights) and set(f) <= {*lights, off} for f in frames)
-    solid = [motion.bloom_frame([a] * 7, k) for k in range(motion.bloom_steps([a] * 7))]
-    assert [off] * 7 in solid  # one colour alone closes to dark
-
-
-def test_bloom_plays_pauses_and_gives_way():
-    async def run():
-        light = BleLight(name="T8L04_TEST")
-        fake, drops = FakeBle(light), []
-
-        async def fake_connect():
-            fake.is_connected = True
-            light.client, light.serial, light.session_key = fake, fake.SERIAL, fake.KEY
-            light.state["connected"] = True
-            drops.append(1)
-
-        light._connect = fake_connect
-        await light.refresh()
-
-        def colours():
-            return [f for op, f in fake.got if op == p.OP_COLOR]
-
-        async def until(ready):
-            for _ in range(400):
-                if ready():
-                    return
-                await asyncio.sleep(0.01)
-            raise AssertionError("timed out")
-
-        layout = ([[255, 0, 0, 0, 0]] * 4 + [[0, 255, 0, 0, 0]] * 6) * 15
-        await light.paint(layout, "bloom", 10)
-        await until(lambda: len(colours()) >= 11)
-        assert {f[0xA3] for f in colours()} == {struct.pack("<H", 20006)}  # each step is a still layout
-        assert len({(f[0xA6], f[0xA7]) for f in colours()}) == 6 and light.state["last_command"]["label"] == "paint"
-        assert [list(c) for c in light.lights] == layout[:144]  # the page still shows what was painted
-
-        await light.set_power(False)  # off: no more steps; on: carries on
-        count = len(colours())
-        await asyncio.sleep(0.7)
-        assert len(colours()) == count
-        await light.set_power(True)
-        await until(lambda: len(colours()) > count + 2)
-
-        fake.is_connected = False  # the S4 hangs up: reconnects and carries on
-        light._on_disconnect(None)
-        count = len(colours())
-        await until(lambda: len(drops) == 2 and len(colours()) > count + 2)
-
-        await light.paint([[0, 0, 255, 0, 0]] * 144)  # anything else replaces it
-        count = len(colours())
-        await asyncio.sleep(0.4)
-        assert len(colours()) == count and light.show is None
-        await light.paint(layout, "bloom", 10)
-        await light.raw(p.OP_ANIMATION, b"")
-        await asyncio.sleep(0.4)
-        assert fake.got[-1][0] == p.OP_ANIMATION
-        await light.stop()
-
-    asyncio.run(run())

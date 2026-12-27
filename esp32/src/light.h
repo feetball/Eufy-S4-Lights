@@ -9,7 +9,6 @@
 
 #include <array>
 #include <map>
-#include <memory>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -91,19 +90,6 @@ class Light : private NimBLEClientCallbacks {
   static void pollTask(void* self);
   void poll();
 
-  // A motion the bridge sends step by step (see motion.h).
-  struct Show {
-    std::vector<proto::Color> lights;
-    uint32_t stepMs;
-    long steps;
-  };
-  using ShowPtr = std::shared_ptr<const Show>;
-  static void playTask(void* self);
-  void play();
-  void setShow(ShowPtr show);
-  ShowPtr currentShow();
-  bool playing(const ShowPtr& show);  // still wanted, and the lights are on and ours
-
   bool paused();
   bool powerOn();
   void noteCommand(const std::string& label, bool ok, const std::string& detail);
@@ -116,9 +102,7 @@ class Light : private NimBLEClientCallbacks {
   void send(uint16_t opcode, const proto::Bytes& tail, uint8_t type, bool encrypted);
   proto::Bytes request(uint16_t opcode, const proto::Bytes& tail, uint8_t type, bool encrypted,
                        uint32_t timeoutMs = 5000);
-  // `step` marks a step of a running show: it is dropped if something newer
-  // has replaced the show by the time the link is free.
-  void command(uint16_t opcode, const proto::Bytes& tail, const std::string& label, const ShowPtr& step = nullptr);
+  void command(uint16_t opcode, const proto::Bytes& tail, const std::string& label);
   void forgetIdentity();  // stateMutex_ held
 
   class OpLock {
@@ -136,13 +120,10 @@ class Light : private NimBLEClientCallbacks {
 
   SemaphoreHandle_t opLock_;  // one thing at a time on the link, like the Python lock
   SemaphoreHandle_t wake_;    // given when the link drops, to reconnect without waiting
-  std::mutex stateMutex_;     // state_, lights_, show_ and the wanted controller
+  std::mutex stateMutex_;     // state_, lights_ and the wanted controller
   State state_;
   std::optional<std::vector<proto::Color>> lights_;  // last layout sent
   std::optional<std::string> wantName_, wantAddress_;
-  ShowPtr show_;                                     // the motion being sent, if any
-  bool showHeld_ = false;                            // the lights are being switched off
-  SemaphoreHandle_t showStarted_;
 
   NimBLEClient* client_ = nullptr;
   NimBLERemoteCharacteristic* writeChar_ = nullptr;

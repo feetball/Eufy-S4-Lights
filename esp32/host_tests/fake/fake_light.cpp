@@ -1,7 +1,6 @@
 #include <algorithm>
 
 #include "light.h"
-#include "motion.h"
 
 Light::Light() {}
 
@@ -27,7 +26,7 @@ void Light::paint(std::vector<proto::Color> lights, const std::string& effect, l
                   std::optional<int> brightness) {
   const auto count = segments();
   if (count && *count > 0) lights.resize(static_cast<size_t>(*count), proto::Color{0, 0, 0, 0, 0});
-  proto::colorTail(lights, motion::streamed(effect) ? "static" : effect, speed, paletteLimit);
+  proto::colorTail(lights, effect, speed, paletteLimit);
   bool on;
   {
     std::lock_guard<std::mutex> lock(mutex_);

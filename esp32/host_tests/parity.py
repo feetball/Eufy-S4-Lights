@@ -28,7 +28,7 @@ sys.path.insert(0, ROOT)
 
 from s4bridge import protocol as p  # noqa: E402
 from s4bridge import scheduler as sch  # noqa: E402
-from s4bridge import motion, server, wled  # noqa: E402
+from s4bridge import server, wled  # noqa: E402
 from s4bridge.store import Store  # noqa: E402
 
 BINARY = os.path.join(ROOT, "esp32", ".pio", "host", "parity")
@@ -149,18 +149,6 @@ def wled_cases():
         cmds.append({"op": "wled", "effect": effect, "n": n, "colors": colors, "palette": palette, "size": size,
                      "seed": seed, "limit": limit})
         expect.append(("wled", result if error is None else "error"))
-    own = random.Random(20261226)  # its own sequence, so the other cases stay as they were
-    for _ in range(600):  # the motion the bridge sends itself, on layouts of all shapes
-        shades = [color(own) for _ in range(own.choice([1, 2, 2, 3, 6]))]
-        lights = []
-        while len(lights) < own.choice([1, 2, 9, 60, 144]):
-            lights += [own.choice(shades)] * own.randrange(1, 12)
-        lights = [list(c) for c in lights[:200]]
-        step, speed = own.randrange(0, 60), own.randrange(-2, 14)
-        layout = [tuple(c) for c in lights]
-        cmds.append({"op": "bloom", "lights": lights, "step": step, "speed": speed})
-        expect.append(("bloom", {"ms": motion.step_ms(speed), "steps": motion.bloom_steps(layout),
-                                 "lights": [list(c) for c in motion.bloom_frame(layout, step)]}))
     cmds.append({"op": "catalog"})
     expect.append(("catalog", wled.catalog()))
     return cmds, expect
@@ -262,7 +250,7 @@ def validation_cases():
         elif rng.random() < 0.3:
             body["kind"] = rng.choice(["paint", None, 1])
         if rng.random() < 0.6:
-            body["effect"] = rng.choice(list(motion.MOTIONS) + ["bogus", None, 3])
+            body["effect"] = rng.choice(list(p.EFFECTS) + ["bogus", None, 3])
         if rng.random() < 0.6:
             body["speed"] = rng.choice(WEIRD + [5, 11])
         if rng.random() < 0.9:
@@ -320,7 +308,7 @@ def store_case(tmp: str):
     store = Store(src)
     for k in range(30):
         store.add("scenes", server.clean_scene({"name": f"Scene {k} ✓", "lights": [color(rng) for _ in range(144)],
-                                                "effect": rng.choice(list(motion.MOTIONS)), "speed": rng.randrange(1, 11),
+                                                "effect": rng.choice(list(p.EFFECTS)), "speed": rng.randrange(1, 11),
                                                 "brightness": rng.choice([None, 40])}))
     store.add("scenes", {"name": "Preset", "kind": "preset", "preset": sorted(server.PRESETS)[3], "brightness": None})
     for k in range(10):

@@ -10,7 +10,7 @@ from aiohttp import web
 
 from . import __version__, protocol as p
 from . import scan as sc
-from . import motion, wled
+from . import wled
 from .light import BaseLight, LightError
 from .scheduler import Scheduler, next_events
 from .store import Store
@@ -52,7 +52,7 @@ def clean_scene(body: dict) -> dict:
             raise BadRequest("unknown preset")
         return {"name": name, "kind": "preset", "preset": body["preset"], "brightness": brightness}
     effect = body.get("effect", "static")
-    if effect not in motion.MOTIONS:
+    if effect not in p.EFFECTS:
         raise BadRequest("unknown effect")
     return {
         "name": name,
@@ -147,7 +147,7 @@ def build_app(light: BaseLight, store: Store) -> web.Application:
 
     def state_payload() -> dict:
         return {**light.snapshot(), "version": __version__,
-                "effects": list(motion.MOTIONS), "schedule_log": scheduler.log}
+                "effects": list(p.EFFECTS), "schedule_log": scheduler.log}
 
     async def index(_request):
         return web.FileResponse(WEB_DIR / "index.html")
@@ -170,7 +170,7 @@ def build_app(light: BaseLight, store: Store) -> web.Application:
     async def post_paint(request):
         body = await request.json()
         effect = body.get("effect", "static")
-        if effect not in motion.MOTIONS:
+        if effect not in p.EFFECTS:
             raise BadRequest("unknown effect")
         await light.paint(
             clean_lights(body.get("lights")), effect, int(body.get("speed", 5)),

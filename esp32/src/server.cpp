@@ -20,7 +20,6 @@
 #include "config.h"
 #include "json_out.h"
 #include "log.h"
-#include "motion.h"
 #include "protocol.h"
 #include "web_assets.h"
 #include "wled.h"
@@ -164,7 +163,6 @@ void writeState(JsonOut& out, std::optional<bool> saved = std::nullopt) {
   light->writeSnapshot(out, saved);
   out.field("version", assets::packageVersion()).key("effects").beginArray();
   for (size_t i = 0; i < proto::EFFECT_COUNT; i++) out.value(proto::EFFECTS[i].name);
-  for (size_t i = 0; i < motion::STREAMED_COUNT; i++) out.value(motion::STREAMED[i]);
   out.endArray().key("schedule_log");
   runner->writeLog(out);
   out.field("platform", "esp32");
@@ -259,7 +257,7 @@ Reply postPaint(Request& r) {
     if (!e.is<const char*>()) throw api::BadRequest("unknown effect");
     effect = e.as<const char*>();
   }
-  if (!motion::known(effect)) throw api::BadRequest("unknown effect");
+  if (proto::effectCode(effect) < 0) throw api::BadRequest("unknown effect");
   std::vector<proto::Color> lights = api::cleanLights(api::get(body, "lights"));
   const long long speed = api::has(body, "speed") ? api::pyInt(body["speed"]) : 5;
   long limit;
