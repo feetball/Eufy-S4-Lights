@@ -366,6 +366,33 @@ kbd { font: .8rem ui-monospace, Menlo, Consolas, monospace; background: var(--du
         <div class="field"><label for="lat">Latitude</label><input id="lat" type="number" step="any" min="-90" max="90" placeholder="30.72"></div>
         <div class="field"><label for="lon">Longitude</label><input id="lon" type="number" step="any" min="-180" max="180" placeholder="-97.44"></div>
       </div>
+      <div class="field" id="tzfield" hidden><label for="tz">Time zone for schedules</label>
+        <input id="tz" type="text" list="tzlist" spellcheck="false" autocomplete="off" placeholder="CST6CDT,M3.2.0,M11.1.0">
+        <datalist id="tzlist">
+          <option value="EST5EDT,M3.2.0,M11.1.0">US Eastern</option>
+          <option value="CST6CDT,M3.2.0,M11.1.0">US Central</option>
+          <option value="MST7MDT,M3.2.0,M11.1.0">US Mountain</option>
+          <option value="MST7">US Arizona</option>
+          <option value="PST8PDT,M3.2.0,M11.1.0">US Pacific</option>
+          <option value="AKST9AKDT,M3.2.0,M11.1.0">US Alaska</option>
+          <option value="HST10">US Hawaii</option>
+          <option value="AST4ADT,M3.2.0,M11.1.0">Canada Atlantic</option>
+          <option value="NST3:30NDT,M3.2.0,M11.1.0">Canada Newfoundland</option>
+          <option value="GMT0BST,M3.5.0/1,M10.5.0">UK</option>
+          <option value="IST-1GMT0,M10.5.0,M3.5.0/1">Ireland</option>
+          <option value="WET0WEST,M3.5.0/1,M10.5.0">Portugal</option>
+          <option value="CET-1CEST,M3.5.0,M10.5.0/3">Central Europe</option>
+          <option value="EET-2EEST,M3.5.0/3,M10.5.0/4">Eastern Europe</option>
+          <option value="IST-5:30">India</option>
+          <option value="JST-9">Japan</option>
+          <option value="AWST-8">Australia Western</option>
+          <option value="ACST-9:30ACDT,M10.1.0,M4.1.0/3">Australia Central</option>
+          <option value="AEST-10AEDT,M10.1.0,M4.1.0/3">Australia Eastern</option>
+          <option value="AEST-10">Australia Queensland</option>
+          <option value="NZST-12NZDT,M9.5.0,M4.1.0/3">New Zealand</option>
+          <option value="UTC0">UTC</option>
+        </datalist>
+        <span class="small muted">This bridge has no time zone database, so it takes the rules themselves (POSIX TZ). Pick one from the list, or leave it empty for the one it was built with.</span></div>
       <div class="field"><label for="pal">Most colours sent at once (1 to 50)</label><input id="pal" type="number" min="1" max="50" style="width:6rem">
         <span class="small muted">Lower this if the lights reject layouts with many colours. Closest colours are merged to fit.</span></div>
       <div class="row"><button class="primary" type="submit">Save settings</button></div>
@@ -884,6 +911,7 @@ function showState(s) {
   }
   const info = [["Name", s.name], ["Serial number", s.serial], ["Firmware", s.firmware], ["Lights on the strip", s.segments],
     ["Bluetooth signal", s.rssi != null ? `${s.rssi} dBm` : null], ["Bridge version", s.version]];
+  if (s.platform === "esp32") info.push(["Bridge hardware", "ESP32-S3"]);
   drawConn(s);
   $("devinfo").innerHTML = "";
   info.forEach(([k, v]) => { const dt = document.createElement("dt"), dd = document.createElement("dd"); dt.textContent = k; dd.textContent = v ?? "Not known yet"; $("devinfo").append(dt, dd); });
@@ -1129,10 +1157,14 @@ async function loadSchedules() {
 async function loadSettings() {
   settings = (await act(() => api("GET", "/api/settings"))) || {};
   $("lat").value = settings.latitude ?? ""; $("lon").value = settings.longitude ?? ""; $("pal").value = settings.palette_limit ?? 50;
+  // Only the ESP32 bridge keeps its own time zone; a computer uses its system's.
+  $("tzfield").hidden = settings.timezone === undefined; $("tz").value = settings.timezone ?? "";
 }
 $("setform").onsubmit = async (ev) => {
   ev.preventDefault();
-  const out = await act(() => api("PUT", "/api/settings", { latitude: $("lat").value, longitude: $("lon").value, palette_limit: +$("pal").value }), "Settings saved");
+  const body = { latitude: $("lat").value, longitude: $("lon").value, palette_limit: +$("pal").value };
+  if (settings.timezone !== undefined) body.timezone = $("tz").value;
+  const out = await act(() => api("PUT", "/api/settings", body), "Settings saved");
   if (out) { settings = out; drawStrip(); loadSchedules(); }
 };
 
@@ -1232,12 +1264,12 @@ $("btpause").onclick = () => state.paused
   ? connAction("Connecting… (can take up to a minute)", "/api/bluetooth/connect", "Connected")
   : connAction("Disconnecting…", "/api/bluetooth/disconnect", "Disconnected. The bridge will stay off until you press Connect.");
 $("btforget").onclick = async () => {
-  if (!confirm("Make this computer's Bluetooth forget the controller? The bridge finds it again on the next scan.")) return;
+  if (!confirm("Make the bridge's Bluetooth forget the controller? The bridge finds it again on the next scan.")) return;
   const out = await connAction("Forgetting…", "/api/bluetooth/forget");
   if (out) toast(out.removed ? "Forgotten. The bridge will find it again." : "Nothing was cached for it, which is fine.");
 };
 $("btreset").onclick = () => {
-  if (!confirm("Turn this computer's Bluetooth adapter off and on again? Other Bluetooth devices on it reconnect afterwards.")) return;
+  if (!confirm("Turn the bridge's Bluetooth adapter off and on again? Other Bluetooth devices on it reconnect afterwards.")) return;
   connAction("Resetting the adapter…", "/api/bluetooth/reset-adapter", "Bluetooth adapter reset");
 };
 $("targetform").onsubmit = (ev) => {
@@ -1296,8 +1328,8 @@ const TIPS = {
   "#refresh": "Ask the controller for its current state and refresh these details.",
   "#btreconnect": "Try to connect straight away instead of waiting for the next automatic retry.",
   "#btpause": "Disconnect lets the eufy app use the controller; the bridge stays off it until you press Connect.",
-  "#btforget": "Clears this computer's cached record of the controller (like bluetoothctl remove). The bridge finds it again.",
-  "#btreset": "Turns this computer's Bluetooth adapter off and on again. Other Bluetooth devices on it reconnect afterwards.",
+  "#btforget": "Clears the bridge's cached record of the controller (like bluetoothctl remove). The bridge finds it again.",
+  "#btreset": "Turns the bridge's Bluetooth adapter off and on again. Other Bluetooth devices on it reconnect afterwards.",
   "#scanbtn": "Listen for nearby Bluetooth devices and list them below.",
   "#thupdates": "How many times the device was heard. Repeats are dropped, so this is lower than the real rate.",
   "[data-tab=paint]": "Colour the lights by hand.",

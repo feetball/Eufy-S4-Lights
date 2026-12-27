@@ -23,6 +23,11 @@ Unofficial. Not affiliated with or endorsed by Anker or eufy.
   Settings).
 - Python 3.10 or newer.
 
+Or, instead of a computer: an **ESP32-S3 board** (about the size of a
+matchbox, powered from any USB charger) running the same bridge as firmware.
+It serves the same page and API. See [esp32/README.md](esp32/README.md).
+It has not been tried on real hardware yet.
+
 ## Run it
 
 ```
@@ -171,6 +176,9 @@ python -m pytest tests
 ```
 
 The tests include a frame and a status reply recorded from a real S4.
+
+The ESP32 firmware has its own checks, which compare it with this Python
+code. See [esp32/README.md](esp32/README.md#tests).
 
 ## Credits and licence
 
