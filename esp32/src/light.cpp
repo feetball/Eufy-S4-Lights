@@ -10,6 +10,7 @@
 
 #include "config.h"
 #include "log.h"
+#include "motion.h"
 #include "scan.h"
 
 namespace {
@@ -147,6 +148,7 @@ Light::Light(std::optional<std::string> name, std::optional<std::string> address
       wake_(xSemaphoreCreateBinary()),
       wantName_(std::move(name)),
       wantAddress_(std::move(address)),
+      showStarted_(xSemaphoreCreateBinary()),
       waitDone_(xSemaphoreCreateBinary()) {
   memcpy(initialKey_, userId_.data(), sizeof(initialKey_));
 }
@@ -154,6 +156,7 @@ Light::Light(std::optional<std::string> name, std::optional<std::string> address
 void Light::begin() {
   makeClient();
   xTaskCreatePinnedToCore(pollTask, "light-poll", 8192, this, 2, nullptr, 1);
+  xTaskCreatePinnedToCore(playTask, "light-play", 8192, this, 2, nullptr, 1);
 }
 
 void Light::makeClient() {
@@ -324,12 +327,92 @@ void Light::poll() {
   }
 }
 
+// ------------------------------------------------- motions the bridge sends
+
+void Light::playTask(void* self) {
+  static_cast<Light*>(self)->play();
+  vTaskDelete(nullptr);
+}
+
+void Light::setShow(ShowPtr show) {
+  {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    show_ = std::move(show);
+  }
+  xSemaphoreGive(showStarted_);
+}
+
+Light::ShowPtr Light::currentShow() {
+  std::lock_guard<std::mutex> lock(stateMutex_);
+  return show_;
+}
+
+bool Light::playing(const ShowPtr& show) {
+  std::lock_guard<std::mutex> lock(stateMutex_);
+  return show && show_ == show && !showHeld_ && state_.power.value_or(true) && !state_.paused;
+}
+
+void Light::play() {
+  ShowPtr show;
+  long step = 0;
+  uint32_t due = 0, wait = 0;
+  for (;;) {
+    const ShowPtr now = currentShow();
+    if (now != show) {
+      show = now;
+      step = 0;
+      wait = 0;
+      if (show) due = millis() + show->stepMs;
+    }
+    if (!show) {
+      xSemaphoreTake(showStarted_, portMAX_DELAY);
+      continue;
+    }
+    if (!playing(show)) {  // switched off or disconnected: carry on afterwards
+      sleepMs(500);
+      due = millis();
+      continue;
+    }
+    if (!linkUp_) sleepMs(1000);
+    const int32_t early = static_cast<int32_t>(due - millis());
+    sleepMs(early > 10 ? early : 10);
+    const long following = (step + 1) % show->steps;
+    try {
+      command(proto::OP_COLOR, proto::colorTail(motion::bloomFrame(show->lights, following)), "paint", show);
+    } catch (const std::exception& exc) {
+      wait = wait ? std::min<uint32_t>(30000, wait * 2) : 2000;
+      LOGW("motion step failed, trying again in %u s: %s", static_cast<unsigned>(wait / 1000), exc.what());
+      xSemaphoreTake(showStarted_, 0);
+      xSemaphoreTake(showStarted_, pdMS_TO_TICKS(wait));  // or until something else is shown
+      due = millis();
+      continue;
+    }
+    // A slow link stretches the motion instead of skipping steps.
+    step = following;
+    wait = 0;
+    due += show->stepMs;
+    if (static_cast<int32_t>(due - millis()) < 0) due = millis();
+  }
+}
+
 // ------------------------------------------------------------------ actions
 
 void Light::setPower(bool on) {
-  command(proto::OP_POWER_SETTINGS, proto::powerTail(on), "power");
+  // Hold a running motion first, so no step follows the switch-off.
+  auto hold = [this](bool held) {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    showHeld_ = held;
+  };
+  if (!on) hold(true);
+  try {
+    command(proto::OP_POWER_SETTINGS, proto::powerTail(on), "power");
+  } catch (...) {
+    hold(false);
+    throw;
+  }
   std::lock_guard<std::mutex> lock(stateMutex_);
   state_.power = on;
+  showHeld_ = false;
 }
 
 void Light::setBrightness(long percent) {
@@ -342,30 +425,50 @@ void Light::paint(std::vector<proto::Color> lights, const std::string& effect, l
                   std::optional<int> brightness) {
   const std::optional<long> count = segments();
   if (count && *count > 0) lights.resize(static_cast<size_t>(*count), proto::Color{0, 0, 0, 0, 0});
-  const proto::Bytes tail = proto::colorTail(lights, effect, speed, paletteLimit);
+  ShowPtr show;
+  if (motion::streamed(effect)) {
+    if (lights.empty()) throw proto::ProtocolError("no lights given");
+    const long limit = std::max(1L, std::min(paletteLimit, static_cast<long>(proto::MAX_PALETTE) - 1));  // room for unlit
+    auto next = std::make_shared<Show>();
+    next->lights = proto::reducePalette(lights, static_cast<int>(limit));
+    next->stepMs = motion::stepMs(speed);
+    next->steps = motion::bloomSteps(next->lights);
+    show = next;
+  }
+  const proto::Bytes tail =
+      show ? proto::colorTail(show->lights) : proto::colorTail(lights, effect, speed, paletteLimit);
+  setShow(nullptr);
   if (!powerOn()) {
     setPower(true);
     sleepMs(500);
   }
   if (brightness) setBrightness(*brightness);
   command(proto::OP_COLOR, tail, "paint");
-  std::lock_guard<std::mutex> lock(stateMutex_);
-  lights_ = std::move(lights);
+  {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    lights_ = std::move(lights);
+  }
+  setShow(show);
 }
 
 void Light::raw(uint16_t opcode, const proto::Bytes& tail, std::optional<int> brightness) {
+  setShow(nullptr);
   if (!powerOn()) {
     setPower(true);
     sleepMs(500);
   }
   if (brightness) setBrightness(*brightness);
   command(opcode, tail, format("preset 0x%04x", opcode));
-  std::lock_guard<std::mutex> lock(stateMutex_);
-  lights_.reset();
+  {
+    std::lock_guard<std::mutex> lock(stateMutex_);
+    lights_.reset();
+  }
+  setShow(nullptr);  // in case a paint finished while this one waited
 }
 
-void Light::command(uint16_t opcode, const proto::Bytes& tail, const std::string& label) {
+void Light::command(uint16_t opcode, const proto::Bytes& tail, const std::string& label, const ShowPtr& step) {
   OpLock lock(opLock_);
+  if (step && !playing(step)) return;
   if (paused()) throw LightError(PAUSED);
   std::string last;
   for (int attempt = 0; attempt < 2; attempt++) {
@@ -377,7 +480,12 @@ void Light::command(uint16_t opcode, const proto::Bytes& tail, const std::string
         noteCommand(label, false, hex);
         throw LightError("The light rejected the " + label + " command (reply " + hex + ").");
       }
-      noteCommand(label, true, "");
+      if (!step) {  // the steps of a motion are not worth reporting
+        noteCommand(label, true, "");
+      } else {
+        std::lock_guard<std::mutex> state(stateMutex_);
+        state_.lastError.reset();
+      }
       return;
     } catch (const LightError& exc) {
       last = exc.what();
@@ -502,6 +610,7 @@ void Light::setTarget(std::optional<std::string> name, std::optional<std::string
     std::lock_guard<std::mutex> state(stateMutex_);
     wantName_ = std::move(name);
     wantAddress_ = std::move(address);
+    show_.reset();
     forgetIdentity();
     state_.paused = false;
   }

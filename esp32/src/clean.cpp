@@ -9,6 +9,7 @@
 
 #include "civil.h"
 #include "json_out.h"
+#include "motion.h"
 #include "web_assets.h"
 
 namespace api {
@@ -227,7 +228,7 @@ Scene cleanScene(JsonObjectConst body) {
   }
   JsonVariantConst effect = get(body, "effect");
   scene.effect = !has(body, "effect") ? "static" : effect.is<const char*>() ? effect.as<const char*>() : "";
-  if (proto::effectCode(scene.effect) < 0) throw BadRequest("unknown effect");
+  if (!motion::known(scene.effect)) throw BadRequest("unknown effect");
   scene.lights = cleanLights(get(body, "lights"));
   scene.speed = has(body, "speed") ? clampInt(pyInt(get(body, "speed")), 1, proto::MAX_SPEED) : 5;
   return scene;

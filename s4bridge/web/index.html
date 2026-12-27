@@ -255,6 +255,7 @@ kbd { font: .8rem ui-monospace, Menlo, Consolas, monospace; background: var(--du
               <option value="fade">Fade between colours</option>
               <option value="flash">Flash</option>
               <option value="breathe">Breathe</option>
+              <option value="bloom">Bloom (sent by the bridge)</option>
             </select></div>
           <div class="field"><label for="speed">Speed <span id="speedval">5</span></label><input id="speed" type="range" min="1" max="10" value="5"></div>
         </div>
@@ -272,7 +273,7 @@ kbd { font: .8rem ui-monospace, Menlo, Consolas, monospace; background: var(--du
 </section>
 
 <section id="tab-effects" hidden>
-  <p class="muted">Effects named after the ones in WLED. Each lays colours along the strip and sets one of the controller's own motions to animate them, so it keeps running with this page closed and can be saved as a scene for a schedule.</p>
+  <p class="muted">Effects named after the ones in WLED. Each lays colours along the strip and sets one of the controller's own motions to animate them, so it keeps running with this page closed and can be saved as a scene for a schedule. Bloom is the exception: the bridge sends its motion step by step, so it needs the bridge to stay on and connected.</p>
   <div class="bench">
     <div class="panel">
       <h2 id="fxtitle">Pick an effect</h2>
@@ -496,6 +497,7 @@ kbd { font: .8rem ui-monospace, Menlo, Consolas, monospace; background: var(--du
     <p>Ready-made looks named after the effects in WLED. Press one and it goes on the lights.</p>
     <ul>
       <li><b>How they work.</b> The controller cannot be redrawn many times a second the way WLED does. Each effect instead lays colours along the strip and picks one of the controller's six motions (chase, swap, fade, flash, breathe or none) to animate them. Some are close to the WLED original, some are only in its spirit.</li>
+      <li><b>Bloom</b> is different. One colour opens from evenly spaced points until it fills the strip, then closes again. The controller has no motion like that, so the bridge sends every step itself. It pauses whenever the Bluetooth link drops, and stops if the bridge is switched off.</li>
       <li><b>Colours.</b> Effects use one, two or three colours; black means unlit. <b>Use Paint colour as 1</b> takes the current colour from the Paint tab, which is the way to get warm or cool white.</li>
       <li><b>Palette.</b> Some effects take a set of colours instead. <b>My three colours</b> uses the colours above.</li>
       <li><b>The slider</b> changes what the effect says it does: run length, how many, wave length and so on.</li>
@@ -1007,6 +1009,8 @@ function pickEffect(e) {
   document.querySelectorAll("[data-fx]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.fx === e.id));
   $("fxtitle").textContent = e.name; $("fxabout").textContent = e.about;
   $("fxcontrols").hidden = false;
+  (e.start_colors || []).forEach((c, i) => { fxColors[i] = c.slice(); $(FXC[i]).value = hex(c); });
+  if ((e.start_colors || []).length) drawFxPalette();
   $("fxcolorsfield").hidden = e.colors === 0;
   FXC.forEach((id, i) => ($(id).hidden = i >= e.colors));
   $("fxusepaint").hidden = e.colors === 0;
@@ -1354,7 +1358,7 @@ const INFO = [
   ["#repeatlabel", "Repeat to the end", "Paste the copied lights over and over from the light you tap to the end of the strip."],
   ["#patlabel", "Repeating pattern", "Build a short list of colours, then lay it along the whole strip. Tap a colour in the list to remove it."],
   ["label[for=run]", "Lights per colour", "How many lights in a row get each colour before the next colour starts."],
-  ["label[for=effect]", "Effect", "Animates the colours you painted. The lights run it themselves, so it keeps going when this page is closed."],
+  ["label[for=effect]", "Effect", "Animates the colours you painted. The lights run it themselves, so it keeps going when this page is closed. Bloom is sent by the bridge instead, so the bridge has to stay on."],
   ["label[for=speed]", "Speed", "How fast the effect runs, from 1 to 10. It does nothing when the effect is None."],
   ["#livelabel", "Send as I paint", "Ticked: every change goes to the lights about half a second after you stop. Unticked: nothing is sent until you press Send to lights."],
   ["#fxcolorslabel", "Colours", "The colours this effect uses, in order. Black means unlit. Effects that take a palette use these only when the palette is My three colours."],

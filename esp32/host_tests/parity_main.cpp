@@ -10,6 +10,7 @@
 #include "civil.h"
 #include "clean.h"
 #include "json_out.h"
+#include "motion.h"
 #include "protocol.h"
 #include "schedule.h"
 #include "store.h"
@@ -108,6 +109,11 @@ void run(JsonObjectConst cmd, JsonOut& out) {
       out.beginObject().field("name", r.name).key("lights");
       writeColors(out, r.lights);
       out.field("effect", r.effect).field("speed", r.speed).endObject();
+    } else if (op == "bloom") {
+      const auto lights = colors(cmd["lights"]);
+      out.beginObject().field("ms", (long)motion::stepMs(cmd["speed"])).field("steps", motion::bloomSteps(lights)).key("lights");
+      writeColors(out, motion::bloomFrame(lights, cmd["step"]));
+      out.endObject();
     } else if (op == "catalog") {
       wled::catalog(out);
     } else if (op == "sun") {

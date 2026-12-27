@@ -126,6 +126,7 @@ curl -o data.json http://s4bridge-esp32.local:8734/api/backup
 | `src/light.*` | finding, connecting, handshake, commands, reconnects (NimBLE) | `light.py` (`BleLight`) |
 | `src/scan.*` | the shared Bluetooth scan and the Bluetooth tab's device list | `scan.py` |
 | `src/wled.*`, `src/pyrandom.h` | WLED-style effects, with Python's random numbers | `wled.py` |
+| `src/motion.*` | Bloom, the motion the bridge sends step by step | `motion.py` |
 | `src/sun.*`, `src/civil.h` | sunrise and sunset (astral's method), dates | `astral` |
 | `src/schedule.*` | schedule timing and the schedule runner | `scheduler.py` |
 | `src/store.*` | `data.json` | `store.py` |

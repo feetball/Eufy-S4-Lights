@@ -15,7 +15,7 @@ python3 "$ESP/embed_assets.py"
 mkdir -p "$(dirname "$OUT")"
 g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter -I "$ESP/src" -I "$JSON" \
   "$HERE/parity_main.cpp" "$HERE/host_support.cpp" \
-  "$ESP/src/protocol.cpp" "$ESP/src/wled.cpp" "$ESP/src/sun.cpp" "$ESP/src/schedule.cpp" \
+  "$ESP/src/protocol.cpp" "$ESP/src/wled.cpp" "$ESP/src/motion.cpp" "$ESP/src/sun.cpp" "$ESP/src/schedule.cpp" \
   "$ESP/src/store.cpp" "$ESP/src/clean.cpp" "$ESP/src/web_assets.cpp" \
   -l:libcrypto.so.3 -o "$OUT"
 
@@ -28,6 +28,6 @@ cp "$ESP/src/server.cpp" "$ESP/src/server.h" "$COPY/"
 g++ -std=c++17 -O1 -Wall -Wextra -Wno-unused-parameter -pthread \
   -I "$COPY" -I "$HERE/fake" -I "$ESP/src" -I "$JSON" \
   "$HERE/server_main.cpp" "$COPY/server.cpp" "$HERE/fake/fake_httpd.cpp" "$HERE/fake/fake_light.cpp" \
-  "$HERE/host_support.cpp" "$ESP/src/protocol.cpp" "$ESP/src/wled.cpp" "$ESP/src/sun.cpp" \
+  "$HERE/host_support.cpp" "$ESP/src/protocol.cpp" "$ESP/src/wled.cpp" "$ESP/src/motion.cpp" "$ESP/src/sun.cpp" \
   "$ESP/src/schedule.cpp" "$ESP/src/store.cpp" "$ESP/src/clean.cpp" "$ESP/src/web_assets.cpp" \
   -l:libcrypto.so.3 -o "$SERVER_OUT"
